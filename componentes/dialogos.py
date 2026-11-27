@@ -6,6 +6,65 @@ except Exception:
     import data_processor as dp
 import pandas as pd
 
+_SVG_CALENDAR_MIN = (
+    '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#0f9a9b" '
+    'stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" '
+    'style="flex-shrink:0;vertical-align:middle;"><rect x="3" y="4" width="18" height="18" rx="2"/>'
+    '<line x1="16" y1="2" x2="16" y2="6"/><line x1="8" y1="2" x2="8" y2="6"/>'
+    '<line x1="3" y1="10" x2="21" y2="10"/></svg>'
+)
+_SVG_ARROW_RIGHT_MIN = (
+    '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" '
+    'stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" '
+    'style="flex-shrink:0;vertical-align:middle;"><line x1="5" y1="12" x2="19" y2="12"/>'
+    '<polyline points="13 6 19 12 13 18"/></svg>'
+)
+_SVG_USER_MIN = (
+    '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" '
+    'stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">'
+    '<path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></svg>'
+)
+_SVG_REPEAT_MIN = (
+    '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" '
+    'stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">'
+    '<path d="m17 2 4 4-4 4"/><path d="M3 11v-1a4 4 0 0 1 4-4h14"/>'
+    '<path d="m7 22-4-4 4-4"/><path d="M21 13v1a4 4 0 0 1-4 4H3"/></svg>'
+)
+_SVG_SWAP_MIN = (
+    '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" '
+    'stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">'
+    '<path d="m16 3 4 4-4 4"/><path d="M20 7H4"/><path d="m8 21-4-4 4-4"/><path d="M4 17h16"/></svg>'
+)
+
+
+def _render_swap_summary_card(orig_doc: str, orig_date_str: str, dest_doc: str, dest_date_str: str):
+    """Renderiza el resumen visual del intercambio con iconos SVG lineales minimalistas."""
+    st.markdown(f"""
+<div class="swap-summary-card">
+<div class="swap-row">
+<div class="swap-row-icon">{_SVG_USER_MIN}</div>
+<div class="swap-row-content">
+<span class="swap-node-role">Turno Original ({orig_date_str})</span>
+<div class="swap-node-name">{orig_doc}</div>
+<div class="swap-node-date">{_SVG_ARROW_RIGHT_MIN}<span>Pasa a <strong>{dest_date_str}</strong></span></div>
+</div>
+</div>
+<div class="swap-divider">
+<span class="swap-divider-line"></span>
+<span class="swap-divider-badge">{_SVG_SWAP_MIN}</span>
+<span class="swap-divider-line"></span>
+</div>
+<div class="swap-row">
+<div class="swap-row-icon counterpart">{_SVG_REPEAT_MIN}</div>
+<div class="swap-row-content">
+<span class="swap-node-role counterpart">Contraparte ({dest_date_str})</span>
+<div class="swap-node-name">{dest_doc}</div>
+<div class="swap-node-date">{_SVG_ARROW_RIGHT_MIN}<span>Pasa a <strong>{orig_date_str}</strong></span></div>
+</div>
+</div>
+</div>
+""", unsafe_allow_html=True)
+
 def get_allowed_doctors(target_date=None):
     """
     Retorna el listado de médicos supernumerarios disponibles para asignación o reemplazo.
@@ -390,10 +449,9 @@ def show_shift_dialog(action_details, load_app_data_func):
             }}
             </style>
             <div style="background: linear-gradient(135deg, #fee2e2 0%, #fff1f2 100%); border: 3px solid #ef4444; border-radius: 16px; padding: 25px 18px; text-align: center; margin: 15px 0;">
-                <div style="font-size: 42px; margin-bottom: 8px;">⏳</div>
                 <h3 style="color: #991b1b; margin: 0 0 8px 0; font-weight: 800; font-size: 20px;">Sincronizando con SharePoint...</h3>
                 <p style="color: #7f1d1d; margin: 0; font-size: 15px; font-weight: 600;">Eliminando a <b>{current_doc}</b> de todas las secuencias futuras.</p>
-                <p style="color: #b91c1c; margin-top: 12px; font-size: 13px; font-weight: 700; background-color: #fca5a5; padding: 6px 14px; border-radius: 20px; display: inline-block;">🔒 La ventana está bloqueada hasta completar la actualización.</p>
+                <p style="color: #b91c1c; margin-top: 12px; font-size: 13px; font-weight: 700; background-color: #fca5a5; padding: 6px 14px; border-radius: 20px; display: inline-block;">La ventana está bloqueada hasta completar la actualización.</p>
             </div>
             """,
             unsafe_allow_html=True
@@ -406,7 +464,7 @@ def show_shift_dialog(action_details, load_app_data_func):
     if st.session_state.get("last_error"):
         st.error(st.session_state.last_error)
 
-    st.markdown(f"### ✏️ Editar Turno")
+    st.markdown("### Editar Turno")
     st.write(f"**Fecha:** {action_details['date'].strftime('%d/%m/%Y')}")
     st.markdown("---")
     
@@ -490,31 +548,7 @@ def show_shift_dialog(action_details, load_app_data_func):
                 if swap_target:
                     orig_d_str = action_details['date'].strftime('%d/%m/%Y')
                     dest_d_str = swap_target['date'].strftime('%d/%m/%Y') if hasattr(swap_target['date'], 'strftime') else str(swap_target['date'])
-                    st.markdown(f"""
-                    <div class="swap-summary-card">
-                        <div class="swap-row">
-                            <div class="swap-row-icon">👤</div>
-                            <div class="swap-row-content">
-                                <span class="swap-node-role">Turno Original ({orig_d_str})</span>
-                                <div class="swap-node-name">{current_doc}</div>
-                                <div class="swap-node-date">➔ Pasa a <strong>{dest_d_str}</strong></div>
-                            </div>
-                        </div>
-                        <div class="swap-divider">
-                            <span class="swap-divider-line"></span>
-                            <span class="swap-divider-badge">⇄</span>
-                            <span class="swap-divider-line"></span>
-                        </div>
-                        <div class="swap-row">
-                            <div class="swap-row-icon counterpart">🔄</div>
-                            <div class="swap-row-content">
-                                <span class="swap-node-role counterpart">Contraparte ({dest_d_str})</span>
-                                <div class="swap-node-name">{swap_target['doctor']}</div>
-                                <div class="swap-node-date">➔ Pasa a <strong>{orig_d_str}</strong></div>
-                            </div>
-                        </div>
-                    </div>
-                    """, unsafe_allow_html=True)
+                    _render_swap_summary_card(current_doc, orig_d_str, swap_target['doctor'], dest_d_str)
             else:
                 st.info("No hay médicos en sábados futuros de la secuencia contraria disponibles para el cambio.")
         else:
@@ -529,7 +563,7 @@ def show_shift_dialog(action_details, load_app_data_func):
 
     if st.session_state.get("show_delete_options", False):
         st.markdown("---")
-        st.markdown(f"##### 🗑️ ¿Confirmar eliminación del turno de **{current_doc}**?")
+        st.markdown(f"##### ¿Confirmar eliminación del turno de **{current_doc}**?")
         st.caption("Esta acción eliminará el turno para este sábado directamente en la Lista de SharePoint.")
         
         col_confirm, col_cancel = st.columns(2)
@@ -642,7 +676,7 @@ def show_add_dialog(sat_date, sheet, load_app_data_func):
                     icon=":material/sync_alt:"
                 )
             if future_dates_to_add:
-                with st.expander(f"📅 Secuencia automática: se replicará en {len(future_dates_to_add)} sábados", expanded=False):
+                with st.expander(f"Secuencia automática: se replicará en {len(future_dates_to_add)} sábados", icon=":material/event_repeat:", expanded=False):
                     st.caption("El médico será agregado también a los siguientes sábados del ciclo:")
                     cols_prev = st.columns(3)
                     for i, fd in enumerate(future_dates_to_add):
@@ -857,20 +891,20 @@ def show_drag_drop_action_dialog(payload, load_app_data_func):
         st.markdown(f"""
         <div style="background: linear-gradient(135deg, #f0fbfb 0%, #e6f7f6 100%); border: 1.5px solid #0f9a9b; border-radius: 12px; padding: 12px 16px; margin-bottom: 14px;">
             <div style="font-size: 0.78rem; color: #5a7184; font-weight: 700; text-transform: uppercase; letter-spacing: 0.5px;">Médico a Trasladar</div>
-            <div style="font-size: 1.15rem; color: #17243D; font-weight: 800; font-family: Outfit, sans-serif; margin-bottom: 4px;">{doctor_name}</div>
-            <div style="display: flex; align-items: center; gap: 8px; font-size: 0.88rem; color: #0f4c4c; font-weight: 600;">
-                <span>📅 {source_str}</span>
-                <span style="color: #0f9a9b; font-weight: 800; font-size: 1.1rem;">➔</span>
-                <span>📅 {target_str}</span>
+            <div style="font-size: 1.15rem; color: #17243D; font-weight: 800; font-family: Outfit, sans-serif; margin-bottom: 6px;">{doctor_name}</div>
+            <div style="display: flex; align-items: center; flex-wrap: wrap; gap: 8px; font-size: 0.88rem; color: #0f4c4c; font-weight: 600;">
+                <span style="display: inline-flex; align-items: center; gap: 5px;">{_SVG_CALENDAR_MIN}<span>{source_str}</span></span>
+                <span style="display: inline-flex; align-items: center; color: #0f9a9b;">{_SVG_ARROW_RIGHT_MIN}</span>
+                <span style="display: inline-flex; align-items: center; gap: 5px;">{_SVG_CALENDAR_MIN}<span>{target_str}</span></span>
             </div>
         </div>
         """, unsafe_allow_html=True)
 
         if misma_secuencia:
-            st.error("⚠️ Restricción de secuencia: No es posible trasladar un médico a un sábado de su misma secuencia. Debe trasladarse a su secuencia contraria.")
+            st.error("Restricción de secuencia: No es posible trasladar un médico a un sábado de su misma secuencia. Debe trasladarse a su secuencia contraria.", icon=":material/warning:")
 
         if ya_trabaja_destino:
-            st.error(f"⚠️ Restricción de programación: El médico {doctor_name} ya tiene un turno programado el {target_str}. No puede duplicarse ni trasladarse a este sábado.")
+            st.error(f"Restricción de programación: El médico {doctor_name} ya tiene un turno programado el {target_str}. No puede duplicarse ni trasladarse a este sábado.", icon=":material/warning:")
 
     dd_seq = st.session_state.get("dd_dialog_seq", 0)
     opciones_accion = [
@@ -892,31 +926,7 @@ def show_drag_drop_action_dialog(payload, load_app_data_func):
                 key=f"dd_swap_peer_{dd_seq}"
             )
             if swap_peer:
-                st.markdown(f"""
-                <div class="swap-summary-card">
-                    <div class="swap-row">
-                        <div class="swap-row-icon">👤</div>
-                        <div class="swap-row-content">
-                            <span class="swap-node-role">Turno Original ({source_str})</span>
-                            <div class="swap-node-name">{doctor_name}</div>
-                            <div class="swap-node-date">➔ Pasa a <strong>{target_str}</strong></div>
-                        </div>
-                    </div>
-                    <div class="swap-divider">
-                        <span class="swap-divider-line"></span>
-                        <span class="swap-divider-badge">⇄</span>
-                        <span class="swap-divider-line"></span>
-                    </div>
-                    <div class="swap-row">
-                        <div class="swap-row-icon counterpart">🔄</div>
-                        <div class="swap-row-content">
-                            <span class="swap-node-role counterpart">Contraparte ({target_str})</span>
-                            <div class="swap-node-name">{swap_peer}</div>
-                            <div class="swap-node-date">➔ Pasa a <strong>{source_str}</strong></div>
-                        </div>
-                    </div>
-                </div>
-                """, unsafe_allow_html=True)
+                _render_swap_summary_card(doctor_name, source_str, swap_peer, target_str)
         else:
             st.warning(f"No hay supernumerarios de secuencia normal programados el {target_str} disponibles para realizar el cambio.")
             swap_peer = None
@@ -938,7 +948,7 @@ def show_drag_drop_action_dialog(payload, load_app_data_func):
                     f"<div style='font-size:0.8rem; color:#17243D; padding:2px 0;'>• <strong>{fd.day} {MESES_DD[fd.month-1]} {fd.year}</strong></div>"
                     for fd in fechas_prev
                 )
-                with st.expander(f"📅 Nueva secuencia: se programará en {len(fechas_prev)} sábados", expanded=False):
+                with st.expander(f"Nueva secuencia: se programará en {len(fechas_prev)} sábados", icon=":material/event_repeat:", expanded=False):
                     st.caption("Se limpiarán los turnos futuros de la secuencia anterior y se replicará en:")
                     st.markdown(
                         f"<div style='display:grid; grid-template-columns:repeat(3, minmax(0, 1fr)); gap:4px 10px;'>{items_html}</div>",

@@ -3989,17 +3989,17 @@ def apply_styles():
         min-width: 28px !important;
         border-radius: 8px !important;
         background: #e6f7f6 !important;
+        border: 1px solid rgba(15, 154, 155, 0.18) !important;
         color: #0f9a9b !important;
         display: inline-flex !important;
         align-items: center !important;
         justify-content: center !important;
-        font-size: 0.85rem !important;
-        font-weight: 700 !important;
         margin-top: 2px !important;
     }
 
     .swap-row-icon.counterpart {
-        background: #e0f2fe !important;
+        background: #f0f9ff !important;
+        border-color: rgba(2, 132, 199, 0.18) !important;
         color: #0284c7 !important;
     }
 
@@ -4036,7 +4036,14 @@ def apply_styles():
         font-size: 0.82rem !important;
         font-weight: 600 !important;
         color: #475569 !important;
-        margin-top: 1px !important;
+        margin-top: 2px !important;
+        display: inline-flex !important;
+        align-items: center !important;
+        gap: 5px !important;
+    }
+
+    .swap-node-date svg {
+        color: #64748b !important;
     }
 
     .swap-node-date strong {
@@ -4065,9 +4072,7 @@ def apply_styles():
         border-radius: 50% !important;
         background: #0f9a9b !important;
         color: #ffffff !important;
-        font-size: 0.95rem !important;
-        font-weight: 800 !important;
-        box-shadow: 0 1px 4px rgba(15, 154, 155, 0.25) !important;
+        box-shadow: 0 1px 3px rgba(15, 154, 155, 0.18) !important;
     }
 
     /* Botón con spinner integrado durante procesamiento */
@@ -4113,11 +4118,20 @@ def apply_styles():
     @keyframes popoverEnterSmooth {
         from {
             opacity: 0;
-            transform: scale(0.96);
         }
         to {
             opacity: 1;
-            transform: scale(1);
+        }
+    }
+
+    @keyframes popoverContentEnter {
+        from {
+            opacity: 0;
+            transform: translateY(-4px) scale(0.98);
+        }
+        to {
+            opacity: 1;
+            transform: translateY(0) scale(1);
         }
     }
 
@@ -4138,8 +4152,14 @@ def apply_styles():
         will-change: transform, opacity;
     }
 
+    /* No animar transform en stPopoverBody para preservar el translate() inline de posicionamiento */
     div[data-testid="stPopoverBody"] {
-        animation: popoverEnterSmooth 180ms cubic-bezier(0.23, 1, 0.32, 1) both !important;
+        animation: popoverEnterSmooth 150ms ease-out both !important;
+    }
+
+    div[data-testid="stPopoverBody"] > div {
+        transform-origin: top right !important;
+        animation: popoverContentEnter 170ms cubic-bezier(0.23, 1, 0.32, 1) both !important;
     }
 
     div[data-testid="stDialog"] div[data-testid="stButton"] button,
@@ -4157,7 +4177,8 @@ def apply_styles():
     @media (prefers-reduced-motion: reduce) {
         div[data-baseweb="modal"] div[role="dialog"],
         div[data-testid="stDialog"],
-        div[data-testid="stPopoverBody"] {
+        div[data-testid="stPopoverBody"],
+        div[data-testid="stPopoverBody"] > div {
             animation: dialogFadeReduced 160ms ease-out both !important;
         }
         div[data-testid="stModalBackdrop"],

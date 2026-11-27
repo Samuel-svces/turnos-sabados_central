@@ -310,6 +310,23 @@ class TestReplicacionSecuencia(unittest.TestCase):
         self.assertIn("outline: 2px dashed #0f9a9b", cod_s)
         self.assertNotIn(".saturday-col-blocked-sequence *", cod_s)
 
+    def test_10_iconos_minimalistas_modales(self):
+        """Verifica que dialogos.py use SVG minimalistas en lugar de emojis coloridos en las tarjetas del modal."""
+        with open(os.path.join(PROJECT_DIR, "componentes", "dialogos.py"), "r", encoding="utf-8") as f:
+            cod_d = f.read()
+        self.assertIn("def _render_swap_summary_card(", cod_d)
+        for emoji in ("📅", "👤", "🔄", "➔", "⇄", "⚠️", "🗑️"):
+            self.assertNotIn(emoji, cod_d, f"El emoji {emoji} debe reemplazarse por un icono minimalista")
+
+    def test_11_popover_sin_sobrescribir_transform_de_posicion(self):
+        """Asegura que el popover de Conexión Operativa conserve el translate inline de posicionamiento."""
+        with open(os.path.join(PROJECT_DIR, "estilos", "styles.py"), "r", encoding="utf-8") as f:
+            cod_s = f.read()
+        self.assertIn("@keyframes popoverContentEnter", cod_s)
+        idx = cod_s.index("@keyframes popoverEnterSmooth")
+        snippet = cod_s[idx:idx + 180]
+        self.assertNotIn("transform:", snippet)
+
 
 if __name__ == "__main__":
     unittest.main()
