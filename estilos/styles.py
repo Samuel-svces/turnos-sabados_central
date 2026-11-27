@@ -4034,6 +4034,41 @@ def apply_styles():
         display: inline-block !important;
     }
 
+    /* Entrada GPU fluida para modales y popovers sin recalcular layout */
+    @keyframes dialogEnterSmooth {
+        from {
+            opacity: 0;
+            transform: scale(0.97) translateY(4px);
+        }
+        to {
+            opacity: 1;
+            transform: scale(1) translateY(0);
+        }
+    }
+
+    div[data-testid="stDialog"] div[role="dialog"] {
+        animation: dialogEnterSmooth 150ms cubic-bezier(0.23, 1, 0.32, 1) !important;
+        will-change: transform, opacity;
+    }
+
+    div[data-testid="stDialog"] div[data-testid="stButton"] button,
+    div[data-testid="stPopoverBody"] div[data-testid="stButton"] button {
+        transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease, box-shadow 0.15s ease, transform 0.12s cubic-bezier(0.23, 1, 0.32, 1) !important;
+    }
+
+    div[data-testid="stDialog"] div[data-testid="stButton"] button:active:not(:disabled),
+    div[data-testid="stPopoverBody"] div[data-testid="stButton"] button:active:not(:disabled) {
+        transform: scale(0.97) !important;
+    }
+
+    @media (prefers-reduced-motion: reduce) {
+        div[data-testid="stDialog"] div[role="dialog"],
+        .modal-loading-overlay,
+        .skeleton-shimmer-box {
+            animation: none !important;
+        }
+    }
+
     </style>
     """)
     _CSS_BUILT = " ".join([line.strip() for line in css_content.split("\n") if line.strip()])

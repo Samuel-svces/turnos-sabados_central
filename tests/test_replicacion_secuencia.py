@@ -222,6 +222,38 @@ class TestReplicacionSecuencia(unittest.TestCase):
             cod_b = f.read()
         self.assertIn("added_items", cod_b)
 
+    def test_07_previsualizacion_rapida_y_apertura_sin_doble_rerun(self):
+        """Valida previsualizar_replicacion_secuencia, caché de médicos y callbacks on_click sin st.rerun()."""
+        sat_28_nov = datetime.date(2026, 11, 28)
+        sat_05_dic = datetime.date(2026, 12, 5)
+        sat_12_dic = datetime.date(2026, 12, 12)
+
+        df_inicial = pd.DataFrame([
+            {'Sheet': 'SABADOS 2026', 'Date': sat_05_dic, 'Supernumerary': 'JUAN PEREZ', 'Classification': 'Secuencia Normal'},
+            {'Sheet': 'SABADOS 2026', 'Date': sat_12_dic, 'Supernumerary': 'JUAN PEREZ', 'Classification': 'Secuencia Normal'},
+        ])
+
+        futuras, opp_count = dp.previsualizar_replicacion_secuencia(
+            df_shifts=df_inicial,
+            doctor_name='JUAN PEREZ',
+            target_date=sat_28_nov,
+            weeks_horizon=52,
+        )
+        self.assertEqual(opp_count, 1)
+        self.assertNotIn(sat_12_dic, futuras)
+        self.assertIn(datetime.date(2026, 12, 26), futuras)
+
+        with open(os.path.join(PROJECT_DIR, "componentes", "cuadricula_turnos.py"), "r", encoding="utf-8") as f:
+            cod_c = f.read()
+        self.assertIn("on_click=_abrir_modal_agregar", cod_c)
+        self.assertIn("on_click=_abrir_modal_remover", cod_c)
+        self.assertIn("if pop_filtro.open:", cod_c)
+
+        with open(os.path.join(PROJECT_DIR, "componentes", "dialogos.py"), "r", encoding="utf-8") as f:
+            cod_d = f.read()
+        self.assertIn("_allowed_doctors_cache", cod_d)
+        self.assertIn("previsualizar_replicacion_secuencia", cod_d)
+
 
 if __name__ == "__main__":
     unittest.main()

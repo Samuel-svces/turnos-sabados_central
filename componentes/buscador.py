@@ -432,8 +432,9 @@ def renderizar_buscador(cargar_datos_fn=None):
         }
     }
 
-    function mostrarIndicadorCargaPanel() {
+    function mostrarIndicadorCargaPanel(mensaje) {
         const parentDoc = window.parent.document;
+        const texto = mensaje || "Abriendo panel de traslado...";
         let pill = parentDoc.querySelector('.drag-drop-loading-pill');
         if (!pill) {
             pill = parentDoc.createElement('div');
@@ -443,13 +444,15 @@ def renderizar_buscador(cargar_datos_fn=None):
                     <circle cx="12" cy="12" r="10" stroke-opacity="0.25"></circle>
                     <path d="M12 2a10 10 0 0 1 10 10"></path>
                 </svg>
-                <span>Abriendo panel de traslado...</span>
+                <span class="pill-msg-text"></span>
                 <style>
                     @keyframes spinPill { from { transform: rotate(0deg); } to { transform: rotate(360deg); } }
                 </style>
             `;
             parentDoc.body.appendChild(pill);
         }
+        const spanTxt = pill.querySelector('.pill-msg-text');
+        if (spanTxt) spanTxt.textContent = texto;
         setTimeout(() => {
             if (pill && pill.parentNode) pill.parentNode.removeChild(pill);
         }, 1800);
@@ -1127,19 +1130,30 @@ def renderizar_buscador(cargar_datos_fn=None):
                 col.style.removeProperty('pointer-events');
             }
         });
-        // Limpiar overlays temporales en modales
-        parentDoc.querySelectorAll('.modal-loading-overlay, .js-temp-skeleton').forEach(el => {
+        // Limpiar overlays y píldoras temporales en modales
+        parentDoc.querySelectorAll('.modal-loading-overlay, .js-temp-skeleton, .drag-drop-loading-pill').forEach(el => {
             if (el && el.parentNode) el.parentNode.removeChild(el);
         });
     }
 
     function vincularDisparadoresSkeleton() {
-        if (window._skeletonTriggersBound) return;
-        window._skeletonTriggersBound = true;
+        const parentWin = (window.parent && window.parent.document) ? window.parent : window;
+        if (parentWin._skeletonTriggersBound) return;
+        parentWin._skeletonTriggersBound = true;
 
         parentDoc.addEventListener('click', (e) => {
             const target = e.target;
             if (!target) return;
+
+            // Feedback instantáneo al abrir Agregar Médico o Eliminar Turno
+            if (target.closest('div[class*="st-key-btn_agregar_medico_"] button, button[data-testid*="btn_agregar_medico_"]')) {
+                mostrarIndicadorCargaPanel('Abriendo panel de asignación...');
+                return;
+            }
+            if (target.closest('div[class*="st-key-btn_del_pop_"] button, button[data-testid*="btn_del_pop_"]')) {
+                mostrarIndicadorCargaPanel('Abriendo panel de eliminación...');
+                return;
+            }
 
             // 1. Iniciar sesión administrador
             if (target.closest('div[class*="st-key-btn_admin_iniciar_sesion"] button, button[data-testid*="btn_admin_iniciar_sesion"]')) {
@@ -1225,59 +1239,68 @@ def renderizar_buscador(cargar_datos_fn=None):
         }, true);
     }
 
-    // Inicialización rápida y sincronización de eventos
+    // Inicialización rápida y sincronización de eventos sin barridos repetitivos
     desactivarSkeletonCarga();
     vincularDisparadoresSkeleton();
     vincularBuscadorReactivo();
     inicializarDragAndDrop();
     vincularFiltrosExcel();
-    const timers = [100, 300, 1000];
-    timers.forEach(ms => {
-        setTimeout(() => {
-            desactivarSkeletonCarga();
-            vincularDisparadoresSkeleton();
-            vincularBuscadorReactivo();
-            inicializarDragAndDrop();
-            vincularFiltrosExcel();
-        }, ms);
+    requestAnimationFrame(() => {
+        vincularBuscadorReactivo();
+        inicializarDragAndDrop();
     });
+    setTimeout(() => {
+        desactivarSkeletonCarga();
+        vincularBuscadorReactivo();
+        inicializarDragAndDrop();
+    }, 250);
 
-    // Vincular activamente al interactuar con popovers de fecha/filtro
-    parentDoc.addEventListener('click', (e) => {
-        if (e.target && e.target.closest && (
-            e.target.closest('[class*="st-key-popover_filtro"]') || 
-            e.target.closest('[data-testid="stPopover"]') || 
-            e.target.closest('.custom-header-btn')
-        )) {
-            setTimeout(vincularFiltrosExcel, 30);
-            setTimeout(vincularFiltrosExcel, 120);
-            setTimeout(vincularFiltrosExcel, 300);
-        }
-    }, true);
+    // Observer único en parentWin para evitar acumulación de listeners entre reruns
+    const _parentWinObs = (window.parent && window.parent.document) ? window.parent : window;
+    if (!_parentWinObs._filterClickBound) {
+        _parentWinObs._filterClickBound = true;
+        parentDoc.addEventListener('click', (e) => {
+            if (e.target && e.target.closest && (
+                e.target.closest('[class*="st-key-popover_filtro"]') ||
+                e.target.closest('.custom-header-btn')
+            )) {
+                setTimeout(vincularFiltrosExcel, 40);
+                setTimeout(vincularFiltrosExcel, 180);
+            }
+        }, true);
+    }
 
-    // MutationObserver para registrar popovers dinámicos al abrirse
-    if (!window._popoverFilterObserver) {
-        window._popoverFilterObserver = new MutationObserver((mutations) => {
+    if (!_parentWinObs._popoverFilterObserver) {
+        _parentWinObs._popoverFilterObserver = new MutationObserver((mutations) => {
             let foundPopover = false;
+            let foundDialog = false;
             for (let m of mutations) {
                 for (let n of m.addedNodes) {
-                    if (n.nodeType === 1 && (
-                        (n.matches && (n.matches('[data-testid="stPopoverBody"]') || n.matches('[data-testid="stCheckbox"]'))) || 
+                    if (n.nodeType !== 1) continue;
+                    if (!foundDialog && n.matches && (n.matches('[data-testid="stDialog"]') || (n.querySelector && n.querySelector('[data-testid="stDialog"]')))) {
+                        foundDialog = true;
+                    }
+                    if (!foundPopover && (
+                        (n.matches && (n.matches('[data-testid="stPopoverBody"]') || n.matches('[data-testid="stCheckbox"]'))) ||
                         (n.querySelector && (n.querySelector('[data-testid="stPopoverBody"]') || n.querySelector('[data-testid="stCheckbox"]')))
                     )) {
                         foundPopover = true;
-                        break;
                     }
+                    if (foundPopover && foundDialog) break;
                 }
-                if (foundPopover) break;
+                if (foundPopover && foundDialog) break;
+            }
+            if (foundDialog) {
+                parentDoc.querySelectorAll('.drag-drop-loading-pill').forEach(el => {
+                    if (el && el.parentNode) el.parentNode.removeChild(el);
+                });
             }
             if (foundPopover) {
                 vincularFiltrosExcel();
-                setTimeout(vincularFiltrosExcel, 40);
-                setTimeout(vincularFiltrosExcel, 120);
+                setTimeout(vincularFiltrosExcel, 60);
             }
         });
-        window._popoverFilterObserver.observe(parentDoc.body, { childList: true, subtree: true });
+        _parentWinObs._popoverFilterObserver.observe(parentDoc.body, { childList: true, subtree: true });
     }
     </script>
     """, height=0)

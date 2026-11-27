@@ -1612,6 +1612,44 @@ def calcular_fechas_secuencia(base_date, weeks_horizon=52, include_base=True):
     return fechas
 
 
+def previsualizar_replicacion_secuencia(df_shifts, doctor_name, target_date, weeks_horizon=52):
+    """
+    Previsualiza en O(N) sin copiar ni mutar DataFrames:
+    - future_dates_to_add: sábados futuros cada 14 días donde el médico aún no está programado.
+    - opposite_to_remove_count: cantidad de turnos futuros 'Secuencia Normal' en la secuencia contraria.
+    """
+    doc_clean = normalize_name_no_accents(doctor_name)
+    d_target = _normalize_to_date(target_date)
+    if not doc_clean or not d_target:
+        return [], 0
+
+    existing_dates = set()
+    opposite_count = 0
+    if isinstance(df_shifts, pd.DataFrame) and not df_shifts.empty and 'Date' in df_shifts.columns and 'Supernumerary' in df_shifts.columns:
+        dates_col = df_shifts['Date'].tolist()
+        supers_col = df_shifts['Supernumerary'].tolist()
+        clasifs_col = (
+            df_shifts['Classification'].tolist()
+            if 'Classification' in df_shifts.columns
+            else ['Secuencia Normal'] * len(dates_col)
+        )
+        for raw_d, raw_s, raw_c in zip(dates_col, supers_col, clasifs_col):
+            if normalize_name_no_accents(raw_s) != doc_clean:
+                continue
+            d_row = _normalize_to_date(raw_d)
+            if d_row is None:
+                continue
+            existing_dates.add(d_row)
+            if d_row >= d_target and abs((d_row - d_target).days) % 14 != 0:
+                c_low = str(raw_c or 'Secuencia Normal').lower()
+                if "compensaci" not in c_low and "cambio" not in c_low:
+                    opposite_count += 1
+
+    future_dates = calcular_fechas_secuencia(d_target, weeks_horizon=weeks_horizon, include_base=False)
+    future_dates_to_add = [fd for fd in future_dates if fd not in existing_dates]
+    return future_dates_to_add, opposite_count
+
+
 def _colectar_remociones_secuencia(
     df_work,
     doc_clean,
@@ -1628,24 +1666,24 @@ def _colectar_remociones_secuencia(
     if d_opp_from is None and d_src is None:
         return set()
 
-    df_dates = df_work['Date'].apply(_normalize_to_date)
-    df_supers = df_work['Supernumerary'].apply(normalize_name_no_accents)
-    clasif_series = (
-        df_work['Classification'].fillna('Secuencia Normal').astype(str)
-        if 'Classification' in df_work.columns
-        else pd.Series(['Secuencia Normal'] * len(df_work), index=df_work.index)
-    )
-
     indices_to_drop = set()
     min_src_from = min(d_src, d_target) if d_src else None
 
-    for idx in df_work.index:
-        if df_supers.loc[idx] != doc_clean:
+    dates_col = df_work['Date'].tolist()
+    supers_col = df_work['Supernumerary'].tolist()
+    clasifs_col = (
+        df_work['Classification'].tolist()
+        if 'Classification' in df_work.columns
+        else ['Secuencia Normal'] * len(dates_col)
+    )
+
+    for idx, raw_d, raw_s, raw_c in zip(df_work.index, dates_col, supers_col, clasifs_col):
+        if normalize_name_no_accents(raw_s) != doc_clean:
             continue
-        d_row = df_dates.loc[idx]
+        d_row = _normalize_to_date(raw_d)
         if d_row is None:
             continue
-        c_low = clasif_series.loc[idx].lower()
+        c_low = str(raw_c or 'Secuencia Normal').lower()
         if "compensaci" in c_low:
             continue
 
@@ -1748,18 +1786,21 @@ def planificar_replicacion_secuencia(
 
         df_work = df_work.drop(index=list(indices_to_drop)).reset_index(drop=True)
 
-    # Construir mapas de turnos restantes para evitar duplicados y preservar hojas existentes
+    # Construir mapas de turnos restantes en una sola pasada lineal (sin iterrows)
     existing_on_date = {}
     sheet_by_date = {}
     if not df_work.empty and 'Date' in df_work.columns:
-        for _, r_cur in df_work.iterrows():
-            d_cur = _normalize_to_date(r_cur.get('Date'))
+        dates_col = df_work['Date'].tolist()
+        sheets_col = df_work['Sheet'].tolist() if 'Sheet' in df_work.columns else [None] * len(dates_col)
+        supers_col = df_work['Supernumerary'].tolist() if 'Supernumerary' in df_work.columns else [None] * len(dates_col)
+        for raw_d, raw_sh, raw_sup in zip(dates_col, sheets_col, supers_col):
+            d_cur = _normalize_to_date(raw_d)
             if not d_cur:
                 continue
-            if 'Sheet' in df_work.columns and pd.notna(r_cur.get('Sheet')) and d_cur not in sheet_by_date:
-                sheet_by_date[d_cur] = str(r_cur.get('Sheet'))
-            if 'Supernumerary' in df_work.columns:
-                n_cur = normalize_name_no_accents(r_cur.get('Supernumerary', ''))
+            if raw_sh is not None and pd.notna(raw_sh) and d_cur not in sheet_by_date:
+                sheet_by_date[d_cur] = str(raw_sh)
+            if raw_sup is not None:
+                n_cur = normalize_name_no_accents(raw_sup)
                 if n_cur:
                     existing_on_date.setdefault(d_cur, set()).add(n_cur)
 

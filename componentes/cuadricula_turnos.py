@@ -251,8 +251,9 @@ def _render_encabezado_columna(sat_date, total: int, visibles: int, es_festivo: 
             txt_key = f"filtro_txt_{sat_date}_{prefijo}"
             st.session_state[txt_key] = ""
 
-    with st.popover(texto, use_container_width=True, key=pop_key, on_change=_sync_draft_on_popover_open):
-        _render_menu_excel(sat_date, nombres, prefijo, pop_key)
+    with st.popover(texto, use_container_width=True, key=pop_key, on_change=_sync_draft_on_popover_open) as pop_filtro:
+        if pop_filtro.open:
+            _render_menu_excel(sat_date, nombres, prefijo, pop_key)
 
 
 def _guardar_edicion_rapida(sat_date, name, nueva_clasif, nueva_obs, clasif_actual, obs_actual, row_excel, col_excel, sheet_excel, swap_target_pop=None):
@@ -422,6 +423,27 @@ def _guardar_edicion_rapida(sat_date, name, nueva_clasif, nueva_obs, clasif_actu
     st.rerun()
 
 
+def _abrir_modal_agregar(sat_date, sheet_name):
+    """Callback pre-ejecución para abrir Agregar Médico en una sola pasada sin doble rerun."""
+    st.session_state["modal_add_action_details"] = {
+        'sat_date': sat_date,
+        'sheet': sheet_name
+    }
+
+
+def _abrir_modal_remover(sat_date, name, clasif, shift_obs, row_excel, col_excel, sheet_excel):
+    """Callback pre-ejecución para abrir Eliminar Turno en una sola pasada sin doble rerun."""
+    st.session_state["modal_remover_turno"] = {
+        'sat_date': sat_date,
+        'name': name,
+        'clasif_actual': clasif,
+        'obs_actual': shift_obs,
+        'row_excel': row_excel,
+        'col_excel': col_excel,
+        'sheet_excel': sheet_excel
+    }
+
+
 def _remover_turno_rapido(sat_date, name, clasif_actual, obs_actual, row_excel, col_excel, sheet_excel, scope="SOLO_ESTE"):
     """Elimina el turno delegando a la función centralizada en componentes.dialogos."""
     rem_info = {
@@ -522,17 +544,15 @@ def _render_panel_edicion_rapida(sat_date, s_idx, name, shift_obs, clasif, row_e
                 swap_target_pop=swap_target_pop
             )
     with col_del:
-        if st.button("Eliminar", key=k_del, type="secondary", use_container_width=True, icon=":material/delete_outline:"):
-            st.session_state["modal_remover_turno"] = {
-                'sat_date': sat_date,
-                'name': name,
-                'clasif_actual': clasif,
-                'obs_actual': shift_obs,
-                'row_excel': row_excel,
-                'col_excel': col_excel,
-                'sheet_excel': sheet_excel
-            }
-            st.rerun()
+        st.button(
+            "Eliminar",
+            key=k_del,
+            type="secondary",
+            use_container_width=True,
+            icon=":material/delete_outline:",
+            on_click=_abrir_modal_remover,
+            args=(sat_date, name, clasif, shift_obs, row_excel, col_excel, sheet_excel),
+        )
 
 
 
@@ -843,14 +863,17 @@ def renderizar_cuadricula(df_shifts: pd.DataFrame, df_super: pd.DataFrame, searc
                     
                 st.markdown("<div style='margin-top: 0.8rem;'></div>", unsafe_allow_html=True)
                 
-                # 1. Botón Agregar Médico
+                # 1. Botón Agregar Médico (on_click evita doble rerun completo)
                 sheet_name = date_shifts_all.iloc[0]['Sheet'] if not date_shifts_all.empty else f"SABADOS {sat_date.year}"
-                if st.button("Agregar Médico", key=f"btn_agregar_medico_{sat_date}", use_container_width=True, type="primary", icon=":material/person_add:"):
-                    st.session_state["modal_add_action_details"] = {
-                        'sat_date': sat_date,
-                        'sheet': sheet_name
-                    }
-                    st.rerun()
+                st.button(
+                    "Agregar Médico",
+                    key=f"btn_agregar_medico_{sat_date}",
+                    use_container_width=True,
+                    type="primary",
+                    icon=":material/person_add:",
+                    on_click=_abrir_modal_agregar,
+                    args=(sat_date, sheet_name),
+                )
                     
                 # 2. Botón Duplicar (si existen turnos anteriores)
                 two_weeks_ago = sat_date - datetime.timedelta(weeks=2)

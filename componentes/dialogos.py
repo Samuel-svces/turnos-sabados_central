@@ -11,30 +11,42 @@ def get_allowed_doctors(target_date=None):
     Retorna el listado de médicos supernumerarios disponibles para asignación o reemplazo.
     Carga exclusivamente los supernumerarios activos que cumplan con la condición estricta:
     Cédula llena (no vacía) y fecha de 01/10/2026 en adelante (sin incluir registros anteriores).
+    Usa caché en session_state indexado por identidad/longitud de super_df para apertura instantánea.
     """
     df_sup = st.session_state.get('super_df', pd.DataFrame())
-    
+    if not isinstance(df_sup, pd.DataFrame) or df_sup.empty:
+        return []
+
+    cache_key = (id(df_sup), len(df_sup))
+    cached = st.session_state.get('_allowed_doctors_cache')
+    if isinstance(cached, tuple) and len(cached) == 2 and cached[0] == cache_key:
+        return cached[1]
+
     docs_set = set()
     invalid_names = {
         "VALENCIA", "MES:", "SABADOS", "TOTAL", "CANTIDAD",
         "SIN SUPERNUMERARIO", "SIN AGENDA", "AGENDA EN VACACIONES", "ELIMINAR"
     }
 
-    # Cargar exclusivamente los supernumerarios activos y validados del directorio
-    if isinstance(df_sup, pd.DataFrame) and not df_sup.empty:
-        col_name = 'Profesional' if 'Profesional' in df_sup.columns else ('NOMBRES Y APELLIDOS' if 'NOMBRES Y APELLIDOS' in df_sup.columns else None)
-        col_ced = 'Cédula' if 'Cédula' in df_sup.columns else ('CEDULA' if 'CEDULA' in df_sup.columns else None)
-        if col_name:
-            for _, r in df_sup.iterrows():
-                # Verificar cédula obligatoria
-                ced_val = str(r.get(col_ced, '')).strip().replace('.0', '') if col_ced else ''
-                if not ced_val or ced_val.lower() in ('nan', 'none', 'null', '0', ''):
-                    continue
-                clean_n = dp.normalize_name_no_accents(str(r[col_name])).strip().upper()
-                if len(clean_n) > 2 and clean_n not in invalid_names and not clean_n.startswith("CONSOLIDADO"):
-                    docs_set.add(clean_n)
+    col_name = 'Profesional' if 'Profesional' in df_sup.columns else ('NOMBRES Y APELLIDOS' if 'NOMBRES Y APELLIDOS' in df_sup.columns else None)
+    col_ced = 'Cédula' if 'Cédula' in df_sup.columns else ('CEDULA' if 'CEDULA' in df_sup.columns else None)
+    if col_name:
+        names_col = df_sup[col_name].tolist()
+        ceds_col = df_sup[col_ced].tolist() if col_ced else [''] * len(names_col)
+        for raw_name, raw_ced in zip(names_col, ceds_col):
+            ced_val = str(raw_ced or '').strip().replace('.0', '')
+            if not ced_val or ced_val.lower() in ('nan', 'none', 'null', '0', ''):
+                continue
+            clean_n = dp.normalize_name_no_accents(str(raw_name))
+            if len(clean_n) > 2 and clean_n not in invalid_names and not clean_n.startswith("CONSOLIDADO"):
+                docs_set.add(clean_n)
 
-    return sorted(list(docs_set))
+    result = sorted(docs_set)
+    try:
+        st.session_state['_allowed_doctors_cache'] = (cache_key, result)
+    except Exception:
+        pass
+    return result
 
 def save_changes_callback(excel_path, sheet, row, col, date_val, original_name, new_name, observation, classification, current_clasif, swap_target, current_doc, load_app_data_func):
     try:
@@ -589,163 +601,174 @@ def show_add_dialog(sat_date, sheet, load_app_data_func):
     if not st.session_state.is_admin:
         st.error("Acceso denegado: Se requieren permisos de administrador.")
         st.stop()
-    st.markdown("### Asignar Médico Adicional")
+
+    # Pre-cálculo rápido de fecha, asignados y lista permitida antes de renderizar UI
     DIAS = ['Lunes', 'Martes', 'Miércoles', 'Jueves', 'Viernes', 'Sábado', 'Domingo']
     MESES = ['Enero', 'Febrero', 'Marzo', 'Abril', 'Mayo', 'Junio', 'Julio', 'Agosto', 'Septiembre', 'Octubre', 'Noviembre', 'Diciembre']
     fecha_es = f"{DIAS[sat_date.weekday()]}, {sat_date.day:02d} de {MESES[sat_date.month-1]} de {sat_date.year}"
-    st.write(f"**Fecha:** {fecha_es}")
-    st.markdown("---")
-    
+
     df_s = st.session_state.shifts_df
-    already_assigned = [dp.normalize_name_no_accents(n) for n in df_s[df_s['Date'] == sat_date]['Supernumerary'].tolist()]
-    
+    already_assigned = set()
+    if isinstance(df_s, pd.DataFrame) and not df_s.empty and 'Date' in df_s.columns and 'Supernumerary' in df_s.columns:
+        for raw_d, raw_sup in zip(df_s['Date'].tolist(), df_s['Supernumerary'].tolist()):
+            if dp._normalize_to_date(raw_d) == sat_date:
+                already_assigned.add(dp.normalize_name_no_accents(raw_sup))
+
     allowed = get_allowed_doctors(target_date=sat_date)
-    
-    # Buscador de médicos insensible a tildes y espacios
-    search_doc = st.text_input(
-        "Buscar Médico (nombre o cédula):",
-        placeholder="Escriba para filtrar sin preocuparse por tildes ni espacios...",
-        key=f"search_doc_add_{sat_date}"
-    ).strip()
-    
+    search_key = f"search_doc_add_{sat_date}"
+    search_doc = str(st.session_state.get(search_key, "")).strip()
+
     filtered_allowed = allowed
+    no_match_filter = False
     if search_doc:
         q_norm = dp.normalize_name_no_accents(search_doc)
         q_compact = q_norm.replace(" ", "")
-        
-        # Búsqueda por cédula en df_super si está disponible
+
         cedula_matches = set()
         df_sup = st.session_state.get('super_df', pd.DataFrame())
-        if not df_sup.empty and 'CEDULA' in df_sup.columns:
+        if isinstance(df_sup, pd.DataFrame) and not df_sup.empty and 'CEDULA' in df_sup.columns:
             name_col = 'Profesional' if 'Profesional' in df_sup.columns else 'NOMBRES Y APELLIDOS'
-            ced_mask = df_sup['CEDULA'].astype(str).str.contains(q_norm, na=False)
-            cedula_matches = set(df_sup[ced_mask][name_col].dropna().apply(dp.normalize_name_no_accents).tolist())
-        
-        matched = []
-        for doc in allowed:
-            doc_norm = dp.normalize_name_no_accents(doc)
-            doc_compact = doc_norm.replace(" ", "")
-            if q_norm in doc_norm or q_compact in doc_compact or doc_norm in cedula_matches:
-                matched.append(doc)
-        
+            for raw_ced, raw_n in zip(df_sup['CEDULA'].tolist(), df_sup[name_col].tolist()):
+                if q_norm in str(raw_ced or ''):
+                    cedula_matches.add(dp.normalize_name_no_accents(raw_n))
+
+        matched = [
+            doc for doc in allowed
+            if q_norm in doc or q_compact in doc.replace(" ", "") or doc in cedula_matches
+        ]
         if matched:
             filtered_allowed = matched
         else:
-            st.info("No se encontraron coincidencias con el filtro. Mostrando lista completa.")
+            no_match_filter = True
             filtered_allowed = allowed
 
-    new_doc = st.selectbox("Seleccione Médico Supernumerario:", filtered_allowed)
-    new_doc_norm = dp.normalize_name_no_accents(new_doc) if new_doc else ""
-    obs = st.text_input("Observaciones (opcional):", placeholder="Ej: Pago de turno...")
-    clasif = st.radio("Clasificación del Turno:", ["Secuencia Normal", "Compensación / Pago de turno"], horizontal=True)
-    
-    # Calcular replicación quincenal (cada 14 días, horizonte de 52 semanas) si es Secuencia Normal
-    is_secuencia_normal = (clasif == "Secuencia Normal")
-    mods_seq, df_seq_preview, resumen_seq = ([], df_s, {'added_dates': [], 'added_items': [], 'removed_items': []})
-    future_dates_to_add = []
-    if is_secuencia_normal and new_doc and new_doc_norm not in already_assigned:
-        mods_seq, df_seq_preview, resumen_seq = dp.planificar_replicacion_secuencia(
-            df_shifts=df_s,
-            doctor_name=new_doc,
-            target_date=sat_date,
-            target_sheet=sheet,
-            observation=obs,
-            clasificacion=clasif,
-            weeks_horizon=52,
-            include_target=True,
-            remove_opposite_from_date=sat_date,
+    with st.container():
+        st.markdown("### Asignar Médico Adicional")
+        st.write(f"**Fecha:** {fecha_es}")
+        st.markdown("---")
+
+        st.text_input(
+            "Buscar Médico (nombre o cédula):",
+            placeholder="Escriba para filtrar sin preocuparse por tildes ni espacios...",
+            key=search_key
         )
-        future_dates_to_add = [fd for fd in resumen_seq['added_dates'] if fd != sat_date]
+        if no_match_filter:
+            st.info("No se encontraron coincidencias con el filtro. Mostrando lista completa.")
 
-        if resumen_seq['removed_items']:
-            st.info(
-                f"Este médico tiene {len(resumen_seq['removed_items'])} turno(s) futuro(s) en la secuencia contraria que se reasignarán a esta secuencia.",
-                icon=":material/sync_alt:"
+        new_doc = st.selectbox("Seleccione Médico Supernumerario:", filtered_allowed)
+        new_doc_norm = dp.normalize_name_no_accents(new_doc) if new_doc else ""
+        obs = st.text_input("Observaciones (opcional):", placeholder="Ej: Pago de turno...")
+        clasif = st.radio("Clasificación del Turno:", ["Secuencia Normal", "Compensación / Pago de turno"], horizontal=True)
+
+        is_secuencia_normal = (clasif == "Secuencia Normal")
+        is_duplicate = bool(new_doc and new_doc_norm in already_assigned)
+
+        if is_secuencia_normal and new_doc and not is_duplicate:
+            future_dates_to_add, opposite_count = dp.previsualizar_replicacion_secuencia(
+                df_shifts=df_s,
+                doctor_name=new_doc,
+                target_date=sat_date,
+                weeks_horizon=52,
             )
+            if opposite_count:
+                st.info(
+                    f"Este médico tiene {opposite_count} turno(s) futuro(s) en la secuencia contraria que se reasignarán a esta secuencia.",
+                    icon=":material/sync_alt:"
+                )
+            if future_dates_to_add:
+                with st.expander(f"📅 Secuencia automática: se replicará en {len(future_dates_to_add)} sábados", expanded=False):
+                    st.caption("El médico será agregado también a los siguientes sábados del ciclo:")
+                    cols_prev = st.columns(3)
+                    for i, fd in enumerate(future_dates_to_add):
+                        cols_prev[i % 3].markdown(f"• **{fd.day} {MESES[fd.month-1]} {fd.year}**")
 
-        if future_dates_to_add:
-            with st.expander(f"📅 Secuencia automática: se replicará en {len(future_dates_to_add)} sábados", expanded=False):
-                st.caption("El médico será agregado también a los siguientes sábados del ciclo:")
-                cols_prev = st.columns(3)
-                for i, fd in enumerate(future_dates_to_add):
-                    cols_prev[i % 3].markdown(f"• **{fd.day} {MESES[fd.month-1]} {fd.year}**")
+        if is_duplicate:
+            st.warning(f"**{new_doc}** ya está asignado a este sábado ({sat_date.strftime('%d/%m/%Y')}). No se pueden tener duplicados.", icon=":material/warning:")
 
-    if new_doc and new_doc_norm in already_assigned:
-        st.warning(f"**{new_doc}** ya está asignado a este sábado ({sat_date.strftime('%d/%m/%Y')}). No se pueden tener duplicados.", icon=":material/warning:")
-
-    if st.button("Agregar Médico", key="btn_agregar_medico_dialog", use_container_width=True, type="primary", icon=":material/person_add:"):
-        if new_doc and new_doc_norm in already_assigned:
-            st.error(f"No se puede agregar: **{new_doc}** ya está programado para este sábado.", icon=":material/error:")
-        else:
-            try:
-                if is_secuencia_normal:
-                    if mods_seq:
-                        dp.save_modifications_batch(st.session_state.excel_path, mods_seq)
-                        st.session_state.shifts_df = df_seq_preview
-                        dp.load_modifications.clear()
-                    st.session_state.last_action = {
-                        'action': 'AGREGAR',
-                        'excel_path': st.session_state.excel_path,
-                        'sheet': sheet,
-                        'date': sat_date,
-                        'doc': new_doc_norm,
-                        'obs': obs.strip(),
-                        'clasificacion': clasif,
-                        'added_items': resumen_seq.get('added_items', []),
-                        'deleted_items': resumen_seq.get('removed_items', []),
-                    }
-                else:
-                    mods_batch = [{
-                        'sheet': sheet,
-                        'date': sat_date,
-                        'doc': new_doc,
-                        'obs': obs.strip(),
-                        'clasificacion': clasif
-                    }]
-                    dp.add_shifts_batch(
-                        excel_path=st.session_state.excel_path,
-                        shifts_list=mods_batch
-                    )
-                    new_row = pd.DataFrame([{
-                        'Sheet': sheet,
-                        'Month_Header': dp.MONTH_NAMES_SP.get(sat_date.month, 'EXTRA'),
-                        'Date': sat_date,
-                        'Year': sat_date.year,
-                        'Month': sat_date.month,
-                        'Supernumerary': str(new_doc).strip().upper(),
-                        'Excel_Row': 0,
-                        'Excel_Col': 0,
-                        'Header_Row': 0,
-                        'Observation': obs.strip(),
-                        'Classification': str(clasif).strip()
-                    }])
-                    st.session_state.shifts_df = pd.concat([st.session_state.shifts_df, new_row], ignore_index=True)
-                    dp.load_modifications.clear()
-                    st.session_state.last_action = {
-                        'action': 'AGREGAR',
-                        'excel_path': st.session_state.excel_path,
-                        'sheet': sheet,
-                        'date': sat_date,
-                        'doc': new_doc_norm,
-                        'obs': obs.strip(),
-                        'clasificacion': clasif,
-                        'added_items': [{
+        if st.button("Agregar Médico", key="btn_agregar_medico_dialog", use_container_width=True, type="primary", icon=":material/person_add:"):
+            if is_duplicate:
+                st.error(f"No se puede agregar: **{new_doc}** ya está programado para este sábado.", icon=":material/error:")
+            else:
+                try:
+                    if is_secuencia_normal:
+                        mods_seq, df_seq_preview, resumen_seq = dp.planificar_replicacion_secuencia(
+                            df_shifts=df_s,
+                            doctor_name=new_doc,
+                            target_date=sat_date,
+                            target_sheet=sheet,
+                            observation=obs,
+                            clasificacion=clasif,
+                            weeks_horizon=52,
+                            include_target=True,
+                            remove_opposite_from_date=sat_date,
+                        )
+                        if mods_seq:
+                            dp.save_modifications_batch(st.session_state.excel_path, mods_seq)
+                            st.session_state.shifts_df = df_seq_preview
+                            dp.load_modifications.clear()
+                        st.session_state.last_action = {
+                            'action': 'AGREGAR',
+                            'excel_path': st.session_state.excel_path,
                             'sheet': sheet,
                             'date': sat_date,
                             'doc': new_doc_norm,
                             'obs': obs.strip(),
                             'clasificacion': clasif,
-                        }],
-                        'deleted_items': [],
-                    }
+                            'added_items': resumen_seq.get('added_items', []),
+                            'deleted_items': resumen_seq.get('removed_items', []),
+                        }
+                    else:
+                        mods_batch = [{
+                            'sheet': sheet,
+                            'date': sat_date,
+                            'doc': new_doc,
+                            'obs': obs.strip(),
+                            'clasificacion': clasif
+                        }]
+                        dp.add_shifts_batch(
+                            excel_path=st.session_state.excel_path,
+                            shifts_list=mods_batch
+                        )
+                        new_row = pd.DataFrame([{
+                            'Sheet': sheet,
+                            'Month_Header': dp.MONTH_NAMES_SP.get(sat_date.month, 'EXTRA'),
+                            'Date': sat_date,
+                            'Year': sat_date.year,
+                            'Month': sat_date.month,
+                            'Supernumerary': str(new_doc).strip().upper(),
+                            'Excel_Row': 0,
+                            'Excel_Col': 0,
+                            'Header_Row': 0,
+                            'Observation': obs.strip(),
+                            'Classification': str(clasif).strip()
+                        }])
+                        st.session_state.shifts_df = pd.concat([st.session_state.shifts_df, new_row], ignore_index=True)
+                        dp.load_modifications.clear()
+                        st.session_state.last_action = {
+                            'action': 'AGREGAR',
+                            'excel_path': st.session_state.excel_path,
+                            'sheet': sheet,
+                            'date': sat_date,
+                            'doc': new_doc_norm,
+                            'obs': obs.strip(),
+                            'clasificacion': clasif,
+                            'added_items': [{
+                                'sheet': sheet,
+                                'date': sat_date,
+                                'doc': new_doc_norm,
+                                'obs': obs.strip(),
+                                'clasificacion': clasif,
+                            }],
+                            'deleted_items': [],
+                        }
 
-                st.session_state["show_add_success_alert"] = True
-                st.session_state["added_doc_name"] = new_doc
-                st.session_state["add_alert_counter"] = st.session_state.get("add_alert_counter", 0) + 1
+                    st.session_state["show_add_success_alert"] = True
+                    st.session_state["added_doc_name"] = new_doc
+                    st.session_state["add_alert_counter"] = st.session_state.get("add_alert_counter", 0) + 1
 
-                st.rerun()
-            except Exception as e:
-                st.error(f"Error al agregar médico: {e}")
+                    st.rerun()
+                except Exception as e:
+                    st.error(f"Error al agregar médico: {e}")
 
 show_selection_dialog = show_shift_dialog
 
@@ -837,17 +860,6 @@ def show_drag_drop_action_dialog(payload, load_app_data_func):
         st.error("Acceso denegado: Se requieren permisos de administrador.")
         st.stop()
 
-    # Remover inmediatamente cualquier indicador de carga restante en el documento padre
-    st.components.v1.html("""
-    <script>
-        try {
-            const pd = window.parent.document;
-            const pills = pd.querySelectorAll('.drag-drop-loading-pill');
-            pills.forEach(p => { if (p && p.parentNode) p.parentNode.removeChild(p); });
-        } catch(e) {}
-    </script>
-    """, height=0)
-
     if not payload or not isinstance(payload, dict):
         st.session_state["active_drag_drop_payload"] = None
         st.rerun()
@@ -856,51 +868,43 @@ def show_drag_drop_action_dialog(payload, load_app_data_func):
     source_date_raw = payload.get('source_date')
     target_date_raw = payload.get('target_date')
 
-    if isinstance(source_date_raw, str):
-        source_date = pd.to_datetime(source_date_raw).date()
-    elif isinstance(source_date_raw, datetime.datetime):
-        source_date = source_date_raw.date()
-    else:
-        source_date = source_date_raw
-
-    if isinstance(target_date_raw, str):
-        target_date = pd.to_datetime(target_date_raw).date()
-    elif isinstance(target_date_raw, datetime.datetime):
-        target_date = target_date_raw.date()
-    else:
-        target_date = target_date_raw
+    source_date = dp._normalize_to_date(source_date_raw)
+    target_date = dp._normalize_to_date(target_date_raw)
 
     source_str = f"{source_date.day} {dp.MONTH_NAMES_SP.get(source_date.month, '')} {source_date.year}" if source_date else str(source_date_raw)
     target_str = f"{target_date.day} {dp.MONTH_NAMES_SP.get(target_date.month, '')} {target_date.year}" if target_date else str(target_date_raw)
 
-    st.markdown(f"""
-    <div style="background: linear-gradient(135deg, #f0fbfb 0%, #e6f7f6 100%); border: 1.5px solid #0f9a9b; border-radius: 12px; padding: 12px 16px; margin-bottom: 14px;">
-        <div style="font-size: 0.78rem; color: #5a7184; font-weight: 700; text-transform: uppercase; letter-spacing: 0.5px;">Médico a Trasladar</div>
-        <div style="font-size: 1.15rem; color: #17243D; font-weight: 800; font-family: Outfit, sans-serif; margin-bottom: 4px;">{doctor_name}</div>
-        <div style="display: flex; align-items: center; gap: 8px; font-size: 0.88rem; color: #0f4c4c; font-weight: 600;">
-            <span>📅 {source_str}</span>
-            <span style="color: #0f9a9b; font-weight: 800; font-size: 1.1rem;">➔</span>
-            <span>📅 {target_str}</span>
-        </div>
-    </div>
-    """, unsafe_allow_html=True)
-
     misma_secuencia = es_misma_secuencia_sabado(source_date, target_date)
-    if misma_secuencia:
-        st.error("⚠️ Restricción de secuencia: No es posible trasladar un médico a un sábado de su misma secuencia. Debe trasladarse a su secuencia contraria.")
-
     df_s = st.session_state.get('shifts_df', pd.DataFrame())
     excel_path = st.session_state.get('excel_path', '')
 
-    # Validar si el médico ya tiene un turno asignado en el sábado destino
+    # Validar si el médico ya tiene un turno asignado en el sábado destino en O(N)
     ya_trabaja_destino = False
-    if not df_s.empty and 'Date' in df_s.columns and 'Supernumerary' in df_s.columns:
-        shifts_dest = df_s[df_s['Date'] == target_date]
-        if not shifts_dest.empty:
-            docs_dest = [dp.normalize_name_no_accents(str(d)).upper() for d in shifts_dest['Supernumerary']]
-            if dp.normalize_name_no_accents(doctor_name).upper() in docs_dest:
+    if isinstance(df_s, pd.DataFrame) and not df_s.empty and 'Date' in df_s.columns and 'Supernumerary' in df_s.columns:
+        doc_norm_chk = dp.normalize_name_no_accents(doctor_name)
+        for raw_d, raw_sup in zip(df_s['Date'].tolist(), df_s['Supernumerary'].tolist()):
+            if dp._normalize_to_date(raw_d) == target_date and dp.normalize_name_no_accents(raw_sup) == doc_norm_chk:
                 ya_trabaja_destino = True
-                st.error(f"⚠️ Restricción de programación: El médico {doctor_name} ya tiene un turno programado el {target_str}. No puede duplicarse ni trasladarse a este sábado.")
+                break
+
+    with st.container():
+        st.markdown(f"""
+        <div style="background: linear-gradient(135deg, #f0fbfb 0%, #e6f7f6 100%); border: 1.5px solid #0f9a9b; border-radius: 12px; padding: 12px 16px; margin-bottom: 14px;">
+            <div style="font-size: 0.78rem; color: #5a7184; font-weight: 700; text-transform: uppercase; letter-spacing: 0.5px;">Médico a Trasladar</div>
+            <div style="font-size: 1.15rem; color: #17243D; font-weight: 800; font-family: Outfit, sans-serif; margin-bottom: 4px;">{doctor_name}</div>
+            <div style="display: flex; align-items: center; gap: 8px; font-size: 0.88rem; color: #0f4c4c; font-weight: 600;">
+                <span>📅 {source_str}</span>
+                <span style="color: #0f9a9b; font-weight: 800; font-size: 1.1rem;">➔</span>
+                <span>📅 {target_str}</span>
+            </div>
+        </div>
+        """, unsafe_allow_html=True)
+
+        if misma_secuencia:
+            st.error("⚠️ Restricción de secuencia: No es posible trasladar un médico a un sábado de su misma secuencia. Debe trasladarse a su secuencia contraria.")
+
+        if ya_trabaja_destino:
+            st.error(f"⚠️ Restricción de programación: El médico {doctor_name} ya tiene un turno programado el {target_str}. No puede duplicarse ni trasladarse a este sábado.")
 
     opciones_accion = [
         "Cambio de turno",
@@ -1325,50 +1329,22 @@ def show_remover_turno_dialog(rem_info, load_app_data_func=None):
     name = rem_info.get('name', 'Médico')
     sat_date = rem_info.get('sat_date')
     clasif_actual = rem_info.get('clasif_actual', 'Secuencia Normal')
-
-    if isinstance(sat_date, str):
-        date_check = pd.to_datetime(sat_date).date()
-    elif isinstance(sat_date, datetime.datetime):
-        date_check = sat_date.date()
-    else:
-        date_check = sat_date
+    date_check = dp._normalize_to_date(sat_date)
 
     MESES = ['Enero', 'Febrero', 'Marzo', 'Abril', 'Mayo', 'Junio', 'Julio', 'Agosto', 'Septiembre', 'Octubre', 'Noviembre', 'Diciembre']
     fecha_str = f"{date_check.day:02d} de {MESES[date_check.month-1]} de {date_check.year}" if date_check else str(sat_date)
     fecha_corta = date_check.strftime('%d/%m/%Y') if date_check else str(sat_date)
 
     df_s = st.session_state.get('shifts_df', pd.DataFrame())
-    name_clean = str(name).strip().upper()
-    df_dates = pd.to_datetime(df_s['Date'], errors='coerce').dt.date if not df_s.empty else pd.Series(dtype='object')
-
-    shifts_futuros = pd.DataFrame()
-    if not df_s.empty and date_check:
-        shifts_futuros = df_s[
-            (df_s['Supernumerary'].astype(str).str.strip().str.upper() == name_clean) &
-            (df_dates >= date_check)
-        ]
-    num_futuros = len(shifts_futuros)
+    name_clean = dp.normalize_name_no_accents(name)
+    num_futuros = 0
+    if isinstance(df_s, pd.DataFrame) and not df_s.empty and date_check and 'Date' in df_s.columns and 'Supernumerary' in df_s.columns:
+        for raw_d, raw_sup in zip(df_s['Date'].tolist(), df_s['Supernumerary'].tolist()):
+            if dp.normalize_name_no_accents(raw_sup) == name_clean:
+                d_row = dp._normalize_to_date(raw_d)
+                if d_row is not None and d_row >= date_check:
+                    num_futuros += 1
     num_posteriores = max(0, num_futuros - 1)
-
-    # Encabezado minimalista con la información del turno
-    st.markdown(f"""
-    <div style="background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 12px; padding: 12px 16px; margin-bottom: 14px;">
-        <div style="font-size: 0.72rem; color: #dc2626; font-weight: 700; text-transform: uppercase; letter-spacing: 0.6px;">Confirmación de remoción</div>
-        <div style="font-size: 1.15rem; color: #17243D; font-weight: 800; font-family: Outfit, sans-serif; margin-top: 2px; margin-bottom: 4px;">{name}</div>
-        <div style="display: flex; align-items: center; gap: 8px; font-size: 0.85rem; color: #475569; font-weight: 500;">
-            <span>{fecha_str}</span>
-            <span>•</span>
-            <span style="background: #ffffff; border: 1px solid #cbd5e1; border-radius: 6px; padding: 1px 8px; font-weight: 600; color: #1e293b; font-size: 0.78rem;">{clasif_actual}</span>
-        </div>
-    </div>
-    """, unsafe_allow_html=True)
-
-    st.markdown(
-        "<p style='font-size: 0.90rem; color: #334155; margin-bottom: 0.6rem; font-weight: 500;'>"
-        "Seleccione el alcance para remover el turno:"
-        "</p>",
-        unsafe_allow_html=True
-    )
 
     texto_futuros = (
         f"Desprograma a este médico eliminando este sábado y los {num_futuros} turnos programados ({num_posteriores} posteriores) de su secuencia hacia adelante."
@@ -1382,19 +1358,39 @@ def show_remover_turno_dialog(rem_info, load_app_data_func=None):
         texto_futuros
     ]
 
-    alcance_sel = st.radio(
-        "Alcance de remoción",
-        options=opciones,
-        captions=captions,
-        index=0,
-        key="radio_rem_alcance",
-        horizontal=True,
-        label_visibility="collapsed"
-    )
+    with st.container():
+        st.markdown(f"""
+        <div style="background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 12px; padding: 12px 16px; margin-bottom: 14px;">
+            <div style="font-size: 0.72rem; color: #dc2626; font-weight: 700; text-transform: uppercase; letter-spacing: 0.6px;">Confirmación de remoción</div>
+            <div style="font-size: 1.15rem; color: #17243D; font-weight: 800; font-family: Outfit, sans-serif; margin-top: 2px; margin-bottom: 4px;">{name}</div>
+            <div style="display: flex; align-items: center; gap: 8px; font-size: 0.85rem; color: #475569; font-weight: 500;">
+                <span>{fecha_str}</span>
+                <span>•</span>
+                <span style="background: #ffffff; border: 1px solid #cbd5e1; border-radius: 6px; padding: 1px 8px; font-weight: 600; color: #1e293b; font-size: 0.78rem;">{clasif_actual}</span>
+            </div>
+        </div>
+        """, unsafe_allow_html=True)
 
-    st.markdown("<div style='margin-top: 1rem;'></div>", unsafe_allow_html=True)
-    if st.button("Eliminar", key="btn_confirmar_eliminar_turno", type="primary", use_container_width=True, icon=":material/delete_outline:"):
-        scope = "SOLO_ESTE" if alcance_sel == "Solo este turno" else "DE_AQUI_EN_ADELANTE"
-        ejecutar_remocion_turno(rem_info, scope, load_app_data_func)
+        st.markdown(
+            "<p style='font-size: 0.90rem; color: #334155; margin-bottom: 0.6rem; font-weight: 500;'>"
+            "Seleccione el alcance para remover el turno:"
+            "</p>",
+            unsafe_allow_html=True
+        )
+
+        alcance_sel = st.radio(
+            "Alcance de remoción",
+            options=opciones,
+            captions=captions,
+            index=0,
+            key="radio_rem_alcance",
+            horizontal=True,
+            label_visibility="collapsed"
+        )
+
+        st.markdown("<div style='margin-top: 1rem;'></div>", unsafe_allow_html=True)
+        if st.button("Eliminar", key="btn_confirmar_eliminar_turno", type="primary", use_container_width=True, icon=":material/delete_outline:"):
+            scope = "SOLO_ESTE" if alcance_sel == "Solo este turno" else "DE_AQUI_EN_ADELANTE"
+            ejecutar_remocion_turno(rem_info, scope, load_app_data_func)
 
 
