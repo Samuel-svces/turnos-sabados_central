@@ -1581,6 +1581,248 @@ def duplicate_schedule_batch(excel_path, target_sheet, target_date, shifts_to_de
     return True
 
 
+def _normalize_to_date(val):
+    """Convierte datetime/Timestamp/str/date a datetime.date o None."""
+    if val is None:
+        return None
+    if isinstance(val, datetime.datetime):
+        return val.date()
+    if isinstance(val, datetime.date):
+        return val
+    try:
+        if pd.isna(val):
+            return None
+        dt = pd.to_datetime(val, errors='coerce')
+        return dt.date() if pd.notna(dt) else None
+    except Exception:
+        return None
+
+
+def calcular_fechas_secuencia(base_date, weeks_horizon=52, include_base=True):
+    """Calcula la secuencia de sábados cada 14 días desde base_date hasta +weeks_horizon semanas."""
+    d_base = _normalize_to_date(base_date)
+    if not d_base:
+        return []
+    fechas = []
+    candidate = d_base if include_base else (d_base + datetime.timedelta(weeks=2))
+    end_date = d_base + datetime.timedelta(weeks=weeks_horizon)
+    while candidate <= end_date:
+        fechas.append(candidate)
+        candidate += datetime.timedelta(weeks=2)
+    return fechas
+
+
+def _colectar_remociones_secuencia(
+    df_work,
+    doc_clean,
+    d_target,
+    remove_opposite_from_date=None,
+    remove_source_sequence_date=None,
+):
+    """Identifica turnos futuros a eliminar al ubicar o trasladar un médico de secuencia."""
+    if df_work.empty or 'Date' not in df_work.columns or 'Supernumerary' not in df_work.columns:
+        return set()
+
+    d_opp_from = _normalize_to_date(remove_opposite_from_date)
+    d_src = _normalize_to_date(remove_source_sequence_date)
+    if d_opp_from is None and d_src is None:
+        return set()
+
+    df_dates = df_work['Date'].apply(_normalize_to_date)
+    df_supers = df_work['Supernumerary'].apply(normalize_name_no_accents)
+    clasif_series = (
+        df_work['Classification'].fillna('Secuencia Normal').astype(str)
+        if 'Classification' in df_work.columns
+        else pd.Series(['Secuencia Normal'] * len(df_work), index=df_work.index)
+    )
+
+    indices_to_drop = set()
+    min_src_from = min(d_src, d_target) if d_src else None
+
+    for idx in df_work.index:
+        if df_supers.loc[idx] != doc_clean:
+            continue
+        d_row = df_dates.loc[idx]
+        if d_row is None:
+            continue
+        c_low = clasif_series.loc[idx].lower()
+        if "compensaci" in c_low:
+            continue
+
+        if d_src is not None and d_row >= min_src_from and abs((d_row - d_src).days) % 14 == 0:
+            indices_to_drop.add(idx)
+        elif d_opp_from is not None and d_row >= d_opp_from and abs((d_row - d_target).days) % 14 != 0:
+            if "cambio" not in c_low:
+                indices_to_drop.add(idx)
+
+    return indices_to_drop
+
+
+def planificar_replicacion_secuencia(
+    df_shifts,
+    doctor_name,
+    target_date,
+    target_sheet=None,
+    observation='',
+    clasificacion='Secuencia Normal',
+    weeks_horizon=52,
+    include_target=True,
+    remove_opposite_from_date=None,
+    remove_source_sequence_date=None,
+):
+    """
+    Calcula de forma pura e idempotente el lote de mutaciones (ELIMINAR/REEMPLAZAR/AGREGAR)
+    y el DataFrame actualizado al programar o reubicar a un médico en una secuencia quincenal.
+    """
+    doc_clean = normalize_name_no_accents(doctor_name)
+    d_target = _normalize_to_date(target_date)
+    base_cols = [
+        'Sheet', 'Month_Header', 'Date', 'Year', 'Month', 'Supernumerary',
+        'Excel_Row', 'Excel_Col', 'Header_Row', 'Observation', 'Classification'
+    ]
+    df_work = df_shifts.copy() if isinstance(df_shifts, pd.DataFrame) and not df_shifts.empty else pd.DataFrame(columns=base_cols)
+    empty_resumen = {'added_dates': [], 'added_items': [], 'removed_items': []}
+    if not doc_clean or not d_target:
+        return [], df_work, empty_resumen
+
+    indices_to_drop = _colectar_remociones_secuencia(
+        df_work,
+        doc_clean=doc_clean,
+        d_target=d_target,
+        remove_opposite_from_date=remove_opposite_from_date,
+        remove_source_sequence_date=remove_source_sequence_date,
+    )
+
+    mods_remove = []
+    removed_items = []
+    if indices_to_drop:
+        supers_norm = df_work['Supernumerary'].apply(normalize_name_no_accents)
+        for idx in sorted(indices_to_drop):
+            row_del = df_work.loc[idx]
+            d_del = _normalize_to_date(row_del.get('Date'))
+            sheet_del = str(row_del.get('Sheet', f"SABADOS {d_del.year if d_del else d_target.year}"))
+            clasif_del = str(row_del.get('Classification', 'Secuencia Normal'))
+            obs_del = str(row_del.get('Observation', '') or '')
+
+            # Si se elimina un intercambio activo, restaurar contraparte a Secuencia Normal
+            if "Cambio de turno con " in clasif_del and 'Classification' in df_work.columns:
+                cp_name = normalize_name_no_accents(clasif_del.replace("Cambio de turno con ", ""))
+                for cp_idx in df_work.index:
+                    if cp_idx in indices_to_drop:
+                        continue
+                    cp_clasif = str(df_work.loc[cp_idx].get('Classification', ''))
+                    if supers_norm.loc[cp_idx] == cp_name and doc_clean in normalize_name_no_accents(cp_clasif):
+                        cp_row = df_work.loc[cp_idx]
+                        cp_date = _normalize_to_date(cp_row.get('Date'))
+                        mods_remove.append({
+                            'sheet': str(cp_row.get('Sheet', f"SABADOS {cp_date.year if cp_date else d_target.year}")),
+                            'date': cp_date,
+                            'original_name': cp_name,
+                            'new_name': cp_name,
+                            'row': int(cp_row.get('Excel_Row', 0) or 0),
+                            'col': int(cp_row.get('Excel_Col', 0) or 0),
+                            'type': 'REEMPLAZAR',
+                            'observaciones': str(cp_row.get('Observation', '') or ''),
+                            'clasificacion': 'Secuencia Normal',
+                        })
+                        df_work.loc[cp_idx, 'Classification'] = 'Secuencia Normal'
+
+            removed_items.append({
+                'sheet': sheet_del,
+                'date': d_del,
+                'doc': doc_clean,
+                'obs': obs_del,
+                'clasificacion': clasif_del,
+            })
+            mods_remove.append({
+                'sheet': sheet_del,
+                'date': d_del,
+                'original_name': doc_clean,
+                'new_name': '',
+                'row': int(row_del.get('Excel_Row', 0) or 0),
+                'col': int(row_del.get('Excel_Col', 0) or 0),
+                'type': 'ELIMINAR',
+                'observaciones': '',
+                'clasificacion': clasif_del,
+            })
+
+        df_work = df_work.drop(index=list(indices_to_drop)).reset_index(drop=True)
+
+    # Construir mapas de turnos restantes para evitar duplicados y preservar hojas existentes
+    existing_on_date = {}
+    sheet_by_date = {}
+    if not df_work.empty and 'Date' in df_work.columns:
+        for _, r_cur in df_work.iterrows():
+            d_cur = _normalize_to_date(r_cur.get('Date'))
+            if not d_cur:
+                continue
+            if 'Sheet' in df_work.columns and pd.notna(r_cur.get('Sheet')) and d_cur not in sheet_by_date:
+                sheet_by_date[d_cur] = str(r_cur.get('Sheet'))
+            if 'Supernumerary' in df_work.columns:
+                n_cur = normalize_name_no_accents(r_cur.get('Supernumerary', ''))
+                if n_cur:
+                    existing_on_date.setdefault(d_cur, set()).add(n_cur)
+
+    candidate_dates = calcular_fechas_secuencia(
+        d_target, weeks_horizon=weeks_horizon, include_base=include_target
+    )
+    obs_clean = str(observation or '').strip()
+    clasif_clean = str(clasificacion or 'Secuencia Normal').strip()
+
+    mods_add = []
+    new_rows = []
+    added_dates = []
+    added_items = []
+
+    for fd in candidate_dates:
+        if doc_clean in existing_on_date.get(fd, set()):
+            continue
+        fd_sheet = target_sheet if (fd == d_target and target_sheet) else sheet_by_date.get(fd, f"SABADOS {fd.year}")
+        fd_obs = obs_clean if fd == d_target else ''
+
+        mods_add.append({
+            'sheet': fd_sheet,
+            'date': fd,
+            'original_name': '',
+            'new_name': doc_clean,
+            'row': 0,
+            'col': 0,
+            'type': 'AGREGAR',
+            'observaciones': fd_obs,
+            'clasificacion': clasif_clean,
+        })
+        new_rows.append({
+            'Sheet': fd_sheet,
+            'Month_Header': MONTH_NAMES_SP.get(fd.month, 'EXTRA'),
+            'Date': fd,
+            'Year': fd.year,
+            'Month': fd.month,
+            'Supernumerary': doc_clean,
+            'Excel_Row': 0,
+            'Excel_Col': 0,
+            'Header_Row': 0,
+            'Observation': fd_obs,
+            'Classification': clasif_clean,
+        })
+        added_dates.append(fd)
+        added_items.append({
+            'sheet': fd_sheet,
+            'date': fd,
+            'doc': doc_clean,
+            'obs': fd_obs,
+            'clasificacion': clasif_clean,
+        })
+
+    if new_rows:
+        df_work = pd.concat([df_work, pd.DataFrame(new_rows)], ignore_index=True)
+
+    return mods_remove + mods_add, df_work, {
+        'added_dates': added_dates,
+        'added_items': added_items,
+        'removed_items': removed_items,
+    }
+
+
 def add_shifts_batch(excel_path, shifts_list):
     mods_list = []
     for s in shifts_list:

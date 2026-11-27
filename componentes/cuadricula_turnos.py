@@ -318,28 +318,12 @@ def _guardar_edicion_rapida(sat_date, name, nueva_clasif, nueva_obs, clasif_actu
             'clasificacion': nueva_clasif
         })
 
-    dp.save_modifications_batch(excel_path, mods_list)
-
-    # 3. Guardar acción en session_state para Deshacer
-    st.session_state.last_action = {
-        'action': 'REPLACE',
-        'excel_path': excel_path,
-        'sheet': sheet_excel,
-        'row': row_excel,
-        'col': col_excel,
-        'date': sat_date,
-        'old_doc': name,
-        'new_doc': name,
-        'old_obs': obs_actual,
-        'new_obs': nueva_obs.strip(),
-        'old_clasif': clasif_actual,
-        'new_clasif': nueva_clasif
-    }
-
-    # 4. Actualización optimista instantánea en memoria
+    # 3. Actualización optimista instantánea en memoria y replicación si aplica Secuencia Normal
+    added_seq_items = []
+    removed_seq_items = []
+    df_upd = st.session_state.shifts_df.copy()
     try:
         date_check = sat_date if isinstance(sat_date, datetime.date) else pd.to_datetime(sat_date).date()
-        df_upd = st.session_state.shifts_df.copy()
         df_dates = pd.to_datetime(df_upd['Date'], errors='coerce').dt.date
 
         if nueva_clasif == "Cambio de turno" and swap_target_pop:
@@ -394,10 +378,46 @@ def _guardar_edicion_rapida(sat_date, name, nueva_clasif, nueva_obs, clasif_actu
             df_upd.loc[mask, 'Observation'] = nueva_obs.strip()
             df_upd.loc[mask, 'Classification'] = nueva_clasif
 
+            if nueva_clasif == "Secuencia Normal":
+                mods_seq, df_upd, resumen_seq = dp.planificar_replicacion_secuencia(
+                    df_shifts=df_upd,
+                    doctor_name=name,
+                    target_date=date_check,
+                    target_sheet=sheet_excel,
+                    observation=nueva_obs,
+                    clasificacion=nueva_clasif,
+                    weeks_horizon=52,
+                    include_target=False,
+                    remove_opposite_from_date=date_check,
+                )
+                mods_list.extend(mods_seq)
+                added_seq_items = resumen_seq.get('added_items', [])
+                removed_seq_items = resumen_seq.get('removed_items', [])
+
+        dp.save_modifications_batch(excel_path, mods_list)
         st.session_state.shifts_df = df_upd
         dp.load_modifications.clear()
     except Exception as e_mem:
+        dp.save_modifications_batch(excel_path, mods_list)
         print("Aviso actualizando memoria tras guardar:", e_mem)
+
+    # 4. Guardar acción en session_state para Deshacer
+    st.session_state.last_action = {
+        'action': 'REPLACE',
+        'excel_path': excel_path,
+        'sheet': sheet_excel,
+        'row': row_excel,
+        'col': col_excel,
+        'date': sat_date,
+        'old_doc': name,
+        'new_doc': name,
+        'old_obs': obs_actual,
+        'new_obs': nueva_obs.strip(),
+        'old_clasif': clasif_actual,
+        'new_clasif': nueva_clasif,
+        'added_items': added_seq_items,
+        'deleted_items': removed_seq_items,
+    }
 
     st.rerun()
 

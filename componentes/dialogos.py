@@ -116,45 +116,44 @@ def save_changes_callback(excel_path, sheet, row, col, date_val, original_name, 
             st.session_state["edit_alert_counter"] = st.session_state.get("edit_alert_counter", 0) + 1
             
         if mods_list:
-            dp.save_modifications_batch(excel_path, mods_list)
-            # Actualización optimista instantánea en memoria
+            # Actualización optimista instantánea en memoria y replicación si aplica Secuencia Normal
+            df_s = st.session_state.shifts_df.copy()
             try:
-                df_s = st.session_state.shifts_df.copy()
                 df_s_dates = pd.to_datetime(df_s['Date'], errors='coerce').dt.date
-                
+
                 if classification == "Cambio de turno" and swap_target:
                     # Actualizar turno origen
                     mask_orig = (
-                        (df_s['Sheet'] == sheet) & 
-                        (df_s['Excel_Row'] == row) & 
-                        (df_s['Excel_Col'] == col) & 
+                        (df_s['Sheet'] == sheet) &
+                        (df_s['Excel_Row'] == row) &
+                        (df_s['Excel_Col'] == col) &
                         (df_s_dates == date_check)
                     ) if row > 0 and col > 0 else (
-                        (df_s['Sheet'] == sheet) & 
-                        (df_s_dates == date_check) & 
+                        (df_s['Sheet'] == sheet) &
+                        (df_s_dates == date_check) &
                         (df_s['Supernumerary'].astype(str).str.strip().str.upper() == str(current_doc).strip().upper())
                     )
                     df_s.loc[mask_orig, 'Supernumerary'] = str(swap_target['doctor']).strip().upper()
                     df_s.loc[mask_orig, 'Observation'] = observation.strip()
                     df_s.loc[mask_orig, 'Classification'] = f"Cambio de turno con {swap_target['doctor']}"
-                    
+
                     # Actualizar turno destino
                     sw_date = swap_target['date']
                     if isinstance(sw_date, datetime.datetime):
                         sw_date = sw_date.date()
                     elif isinstance(sw_date, str):
                         sw_date = pd.to_datetime(sw_date).date()
-                    
+
                     sw_row = swap_target.get('row', 0)
                     sw_col = swap_target.get('col', 0)
                     mask_dest = (
-                        (df_s['Sheet'] == swap_target['sheet']) & 
-                        (df_s['Excel_Row'] == sw_row) & 
-                        (df_s['Excel_Col'] == sw_col) & 
+                        (df_s['Sheet'] == swap_target['sheet']) &
+                        (df_s['Excel_Row'] == sw_row) &
+                        (df_s['Excel_Col'] == sw_col) &
                         (df_s_dates == sw_date)
                     ) if sw_row > 0 and sw_col > 0 else (
-                        (df_s['Sheet'] == swap_target['sheet']) & 
-                        (df_s_dates == sw_date) & 
+                        (df_s['Sheet'] == swap_target['sheet']) &
+                        (df_s_dates == sw_date) &
                         (df_s['Supernumerary'].astype(str).str.strip().str.upper() == str(swap_target['doctor']).strip().upper())
                     )
                     df_s.loc[mask_dest, 'Supernumerary'] = str(current_doc).strip().upper()
@@ -162,25 +161,40 @@ def save_changes_callback(excel_path, sheet, row, col, date_val, original_name, 
                     df_s.loc[mask_dest, 'Classification'] = f"Cambio de turno con {current_doc}"
                 else:
                     mask_edit = (
-                        (df_s['Sheet'] == sheet) & 
-                        (df_s['Excel_Row'] == row) & 
-                        (df_s['Excel_Col'] == col) & 
+                        (df_s['Sheet'] == sheet) &
+                        (df_s['Excel_Row'] == row) &
+                        (df_s['Excel_Col'] == col) &
                         (df_s_dates == date_check)
                     ) if row > 0 and col > 0 else (
-                        (df_s['Sheet'] == sheet) & 
-                        (df_s_dates == date_check) & 
+                        (df_s['Sheet'] == sheet) &
+                        (df_s_dates == date_check) &
                         (df_s['Supernumerary'].astype(str).str.strip().str.upper() == str(original_name).strip().upper())
                     )
                     if new_name:
                         df_s.loc[mask_edit, 'Supernumerary'] = str(new_name).strip().upper()
                         df_s.loc[mask_edit, 'Observation'] = observation.strip()
                         df_s.loc[mask_edit, 'Classification'] = classification
+                        if classification == "Secuencia Normal":
+                            mods_seq, df_s, _ = dp.planificar_replicacion_secuencia(
+                                df_shifts=df_s,
+                                doctor_name=new_name,
+                                target_date=date_check,
+                                target_sheet=sheet,
+                                observation=observation,
+                                clasificacion=classification,
+                                weeks_horizon=52,
+                                include_target=False,
+                                remove_opposite_from_date=date_check,
+                            )
+                            mods_list.extend(mods_seq)
                     else:
                         df_s = df_s.drop(index=df_s[mask_edit].index).reset_index(drop=True)
-                
+
+                dp.save_modifications_batch(excel_path, mods_list)
                 st.session_state.shifts_df = df_s
                 dp.load_modifications.clear()
             except Exception as e_mem:
+                dp.save_modifications_batch(excel_path, mods_list)
                 print(f"Aviso actualizando memoria tras guardar cambios: {e_mem}")
             
         st.session_state.show_delete_options = False
@@ -625,112 +639,110 @@ def show_add_dialog(sat_date, sheet, load_app_data_func):
     obs = st.text_input("Observaciones (opcional):", placeholder="Ej: Pago de turno...")
     clasif = st.radio("Clasificación del Turno:", ["Secuencia Normal", "Compensación / Pago de turno"], horizontal=True)
     
-    # Calcular sábados futuros del mismo ciclo biemanal (cada 14 días)
+    # Calcular replicación quincenal (cada 14 días, horizonte de 52 semanas) si es Secuencia Normal
     is_secuencia_normal = (clasif == "Secuencia Normal")
-    future_dates = []
-    if is_secuencia_normal:
-        candidate = sat_date + datetime.timedelta(weeks=2)
-        end_date = sat_date + datetime.timedelta(weeks=52)
-        while candidate <= end_date:
-            if candidate.year == 2026:
-                future_dates.append(candidate)
-            candidate += datetime.timedelta(weeks=2)
-        
-        # Filtrar sólo los sábados donde el médico AÚN no está asignado
-        already_global = {}
-        if not df_s.empty:
-            for fd in future_dates:
-                docs_on_date = [dp.normalize_name_no_accents(n) for n in df_s[df_s['Date'] == fd]['Supernumerary'].tolist()]
-                already_global[fd] = docs_on_date
-        
-        future_dates_to_add = [fd for fd in future_dates if new_doc and new_doc_norm not in already_global.get(fd, [])]
-        
+    mods_seq, df_seq_preview, resumen_seq = ([], df_s, {'added_dates': [], 'added_items': [], 'removed_items': []})
+    future_dates_to_add = []
+    if is_secuencia_normal and new_doc and new_doc_norm not in already_assigned:
+        mods_seq, df_seq_preview, resumen_seq = dp.planificar_replicacion_secuencia(
+            df_shifts=df_s,
+            doctor_name=new_doc,
+            target_date=sat_date,
+            target_sheet=sheet,
+            observation=obs,
+            clasificacion=clasif,
+            weeks_horizon=52,
+            include_target=True,
+            remove_opposite_from_date=sat_date,
+        )
+        future_dates_to_add = [fd for fd in resumen_seq['added_dates'] if fd != sat_date]
+
+        if resumen_seq['removed_items']:
+            st.info(
+                f"Este médico tiene {len(resumen_seq['removed_items'])} turno(s) futuro(s) en la secuencia contraria que se reasignarán a esta secuencia.",
+                icon=":material/sync_alt:"
+            )
+
         if future_dates_to_add:
             with st.expander(f"📅 Secuencia automática: se replicará en {len(future_dates_to_add)} sábados", expanded=False):
                 st.caption("El médico será agregado también a los siguientes sábados del ciclo:")
                 cols_prev = st.columns(3)
                 for i, fd in enumerate(future_dates_to_add):
                     cols_prev[i % 3].markdown(f"• **{fd.day} {MESES[fd.month-1]} {fd.year}**")
-    
+
     if new_doc and new_doc_norm in already_assigned:
         st.warning(f"**{new_doc}** ya está asignado a este sábado ({sat_date.strftime('%d/%m/%Y')}). No se pueden tener duplicados.", icon=":material/warning:")
-    
+
     if st.button("Agregar Médico", key="btn_agregar_medico_dialog", use_container_width=True, type="primary", icon=":material/person_add:"):
         if new_doc and new_doc_norm in already_assigned:
             st.error(f"No se puede agregar: **{new_doc}** ya está programado para este sábado.", icon=":material/error:")
         else:
             try:
-                # GUARDAR ACCION EN LAST_ACTION PARA UNDO
-                st.session_state.last_action = {
-                    'action': 'AGREGAR',
-                    'excel_path': st.session_state.excel_path,
-                    'sheet': sheet,
-                    'date': sat_date,
-                    'doc': new_doc_norm,
-                    'obs': obs.strip(),
-                    'clasificacion': clasif
-                }
-
-                # Agrupar todas las inserciones (la actual y las replicadas) en un solo lote
-                mods_batch = []
-                
-                # 1. Turno de la fecha actual seleccionada
-                mods_batch.append({
-                    'sheet': sheet,
-                    'date': sat_date,
-                    'doc': new_doc,
-                    'obs': obs.strip(),
-                    'clasificacion': clasif
-                })
-
-                # 2. Réplicas futuras de la secuencia
-                if is_secuencia_normal and future_dates_to_add:
-                    for fd in future_dates_to_add:
-                        future_sheet = f"SABADOS {fd.year}"
-                        if not df_s.empty and 'Date' in df_s.columns and 'Sheet' in df_s.columns:
-                            rows_on_fd = df_s[df_s['Date'] == fd]
-                            if not rows_on_fd.empty:
-                                future_sheet = rows_on_fd.iloc[0]['Sheet']
-                        mods_batch.append({
-                            'sheet': future_sheet,
-                            'date': fd,
-                            'doc': new_doc,
-                            'obs': '',  # sin obs en fechas replicadas
-                            'clasificacion': clasif
-                        })
-                
-                # Guardar todo el lote en una sola operación
-                if mods_batch:
+                if is_secuencia_normal:
+                    if mods_seq:
+                        dp.save_modifications_batch(st.session_state.excel_path, mods_seq)
+                        st.session_state.shifts_df = df_seq_preview
+                        dp.load_modifications.clear()
+                    st.session_state.last_action = {
+                        'action': 'AGREGAR',
+                        'excel_path': st.session_state.excel_path,
+                        'sheet': sheet,
+                        'date': sat_date,
+                        'doc': new_doc_norm,
+                        'obs': obs.strip(),
+                        'clasificacion': clasif,
+                        'added_items': resumen_seq.get('added_items', []),
+                        'deleted_items': resumen_seq.get('removed_items', []),
+                    }
+                else:
+                    mods_batch = [{
+                        'sheet': sheet,
+                        'date': sat_date,
+                        'doc': new_doc,
+                        'obs': obs.strip(),
+                        'clasificacion': clasif
+                    }]
                     dp.add_shifts_batch(
                         excel_path=st.session_state.excel_path,
                         shifts_list=mods_batch
                     )
-                    # Actualización optimista instantánea en memoria
-                    new_rows = []
-                    for m in mods_batch:
-                        m_d = m['date']
-                        m_d_norm = m_d if isinstance(m_d, datetime.date) and not isinstance(m_d, datetime.datetime) else (m_d.date() if isinstance(m_d, (datetime.datetime, pd.Timestamp)) else pd.to_datetime(m_d).date())
-                        new_rows.append({
-                            'Sheet': m['sheet'],
-                            'Month_Header': dp.MONTH_NAMES_SP.get(m_d_norm.month if m_d_norm else 1, 'EXTRA'),
-                            'Date': m_d_norm,
-                            'Year': m_d_norm.year if m_d_norm else 2026,
-                            'Month': m_d_norm.month if m_d_norm else 1,
-                            'Supernumerary': str(m['doc']).strip().upper(),
-                            'Excel_Row': 0,
-                            'Excel_Col': 0,
-                            'Header_Row': 0,
-                            'Observation': str(m.get('obs', '')).strip(),
-                            'Classification': str(m.get('clasificacion', 'Secuencia Normal')).strip()
-                        })
-                    if new_rows:
-                        st.session_state.shifts_df = pd.concat([st.session_state.shifts_df, pd.DataFrame(new_rows)], ignore_index=True)
-                        dp.load_modifications.clear()
-                
+                    new_row = pd.DataFrame([{
+                        'Sheet': sheet,
+                        'Month_Header': dp.MONTH_NAMES_SP.get(sat_date.month, 'EXTRA'),
+                        'Date': sat_date,
+                        'Year': sat_date.year,
+                        'Month': sat_date.month,
+                        'Supernumerary': str(new_doc).strip().upper(),
+                        'Excel_Row': 0,
+                        'Excel_Col': 0,
+                        'Header_Row': 0,
+                        'Observation': obs.strip(),
+                        'Classification': str(clasif).strip()
+                    }])
+                    st.session_state.shifts_df = pd.concat([st.session_state.shifts_df, new_row], ignore_index=True)
+                    dp.load_modifications.clear()
+                    st.session_state.last_action = {
+                        'action': 'AGREGAR',
+                        'excel_path': st.session_state.excel_path,
+                        'sheet': sheet,
+                        'date': sat_date,
+                        'doc': new_doc_norm,
+                        'obs': obs.strip(),
+                        'clasificacion': clasif,
+                        'added_items': [{
+                            'sheet': sheet,
+                            'date': sat_date,
+                            'doc': new_doc_norm,
+                            'obs': obs.strip(),
+                            'clasificacion': clasif,
+                        }],
+                        'deleted_items': [],
+                    }
+
                 st.session_state["show_add_success_alert"] = True
                 st.session_state["added_doc_name"] = new_doc
                 st.session_state["add_alert_counter"] = st.session_state.get("add_alert_counter", 0) + 1
-                
+
                 st.rerun()
             except Exception as e:
                 st.error(f"Error al agregar médico: {e}")
@@ -940,9 +952,18 @@ def show_drag_drop_action_dialog(payload, load_app_data_func):
     elif accion_sel == "Compensación de turno":
         obs_val = st.text_input("Observaciones:", value="", key="dd_obs_comp")
 
-    # 3. OPCIÓN CAMBIO DE SECUENCIA (Aplica automáticamente de ahí en adelante a todos los turnos futuros)
+    # 3. OPCIÓN CAMBIO DE SECUENCIA (Elimina secuencia anterior y replica la nueva secuencia completa)
     else:
         obs_val = st.text_input("Observaciones:", value="", key="dd_obs_sec")
+        if not misma_secuencia and not ya_trabaja_destino and target_date:
+            fechas_prev = dp.calcular_fechas_secuencia(target_date, weeks_horizon=52, include_base=True)
+            if fechas_prev:
+                MESES_DD = ['Enero', 'Febrero', 'Marzo', 'Abril', 'Mayo', 'Junio', 'Julio', 'Agosto', 'Septiembre', 'Octubre', 'Noviembre', 'Diciembre']
+                with st.expander(f"📅 Nueva secuencia: se programará en {len(fechas_prev)} sábados", expanded=False):
+                    st.caption("Se limpiarán los turnos futuros de la secuencia anterior y se replicará en:")
+                    cols_dd = st.columns(3)
+                    for i, fd in enumerate(fechas_prev):
+                        cols_dd[i % 3].markdown(f"• **{fd.day} {MESES_DD[fd.month-1]} {fd.year}**")
 
     st.markdown("<div style='margin-top: 1rem;'></div>", unsafe_allow_html=True)
     c_btn1, c_btn2 = st.columns([1, 1])
@@ -1043,60 +1064,34 @@ def show_drag_drop_action_dialog(payload, load_app_data_func):
                     st.session_state["edit_alert_counter"] = st.session_state.get("edit_alert_counter", 0) + 1
 
                 else:
-                    # 3. CAMBIAR DE SECUENCIA (A partir de esta fecha en adelante: todos los turnos futuros)
-                    source_parity = source_date.isocalendar()[1] % 2
-                    day_shift = (target_date - source_date).days
-
-                    futuros = df_s[
-                        (df_s['Supernumerary'].astype(str).str.strip().str.upper() == doctor_name) &
-                        (pd.to_datetime(df_s['Date']).dt.date >= source_date)
-                    ]
-                    
-                    df_upd = df_s.copy()
-                    for _, f_row in futuros.iterrows():
-                        f_date = pd.to_datetime(f_row['Date']).date()
-                        if (f_date.isocalendar()[1] % 2) == source_parity:
-                            new_f_date = f_date + datetime.timedelta(days=day_shift)
-                            mods.append({
-                                'sheet': f_row['Sheet'],
-                                'date': f_date,
-                                'original_name': doctor_name,
-                                'new_name': '',
-                                'row': int(f_row.get('Excel_Row', 0)),
-                                'col': int(f_row.get('Excel_Col', 0)),
-                                'type': 'ELIMINAR',
-                                'observaciones': '',
-                                'clasificacion': f_row.get('Classification', 'Secuencia Normal')
-                            })
-                            mods.append({
-                                'sheet': f"SABADOS {new_f_date.year}",
-                                'date': new_f_date,
-                                'original_name': '',
-                                'new_name': doctor_name,
-                                'row': 0,
-                                'col': 0,
-                                'type': 'AGREGAR',
-                                'observaciones': obs_val.strip(),
-                                'clasificacion': 'Secuencia Normal'
-                            })
-                            df_upd = df_upd.drop(index=df_upd[(df_upd['Date'] == f_date) & (df_upd['Supernumerary'] == doctor_name)].index)
-                            df_upd = pd.concat([df_upd, pd.DataFrame([{
-                                'Sheet': f"SABADOS {new_f_date.year}",
-                                'Month_Header': dp.MONTH_NAMES_SP.get(new_f_date.month, 'EXTRA'),
-                                'Date': new_f_date,
-                                'Year': new_f_date.year,
-                                'Month': new_f_date.month,
-                                'Supernumerary': doctor_name,
-                                'Excel_Row': 0,
-                                'Excel_Col': 0,
-                                'Header_Row': 0,
-                                'Observation': obs_val.strip(),
-                                'Classification': 'Secuencia Normal'
-                            }])], ignore_index=True)
+                    # 3. CAMBIAR DE SECUENCIA (Elimina turnos futuros de la secuencia anterior y replica la nueva completa)
+                    mods_seq, df_upd, resumen_seq = dp.planificar_replicacion_secuencia(
+                        df_shifts=df_s,
+                        doctor_name=doctor_name,
+                        target_date=target_date,
+                        target_sheet=sheet_dest,
+                        observation=obs_val,
+                        clasificacion='Secuencia Normal',
+                        weeks_horizon=52,
+                        include_target=True,
+                        remove_source_sequence_date=source_date,
+                    )
                     st.session_state.shifts_df = df_upd
 
-                    if mods:
-                        dp.save_modifications_batch(excel_path, mods)
+                    if mods_seq:
+                        dp.save_modifications_batch(excel_path, mods_seq)
+
+                    st.session_state.last_action = {
+                        'action': 'CAMBIO_SECUENCIA',
+                        'excel_path': excel_path,
+                        'sheet': sheet_dest,
+                        'date': target_date,
+                        'doc': doctor_name,
+                        'obs': obs_val.strip(),
+                        'clasificacion': 'Secuencia Normal',
+                        'added_items': resumen_seq.get('added_items', []),
+                        'deleted_items': resumen_seq.get('removed_items', []),
+                    }
 
                     st.session_state["show_edit_success_alert"] = True
                     st.session_state["edited_doc_name"] = f"{doctor_name} (Secuencia)"

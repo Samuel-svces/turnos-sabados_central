@@ -41,9 +41,48 @@ def _ejecutar_deshacer(cargar_datos_fn=None):
                     })
             dp.add_shifts_batch(excel_p, shifts_to_restore)
             st.success(f"Acción revertida: {len(shifts_to_restore)} asignaciones de turnos restauradas.")
-        elif accion == 'AGREGAR':
-            dp.delete_shift_cell(excel_p, hoja, 0, 0, fecha, "", medico, clasif)
-            st.success("Acción revertida: Médico eliminado del día.")
+        elif accion in ['AGREGAR', 'CAMBIO_SECUENCIA']:
+            added_items = la.get('added_items', [])
+            deleted_items = la.get('deleted_items', [])
+            if added_items or deleted_items:
+                mods_undo = []
+                for item in added_items:
+                    if isinstance(item, dict):
+                        mods_undo.append({
+                            'sheet': item.get('sheet', hoja),
+                            'date': item.get('date'),
+                            'original_name': item.get('doc', medico),
+                            'new_name': '',
+                            'row': 0,
+                            'col': 0,
+                            'type': 'ELIMINAR',
+                            'observaciones': '',
+                            'clasificacion': item.get('clasificacion', clasif),
+                        })
+                for item in deleted_items:
+                    if isinstance(item, dict):
+                        mods_undo.append({
+                            'sheet': item.get('sheet', hoja),
+                            'date': item.get('date'),
+                            'original_name': '',
+                            'new_name': item.get('doc', medico),
+                            'row': 0,
+                            'col': 0,
+                            'type': 'AGREGAR',
+                            'observaciones': item.get('obs', ''),
+                            'clasificacion': item.get('clasificacion', 'Secuencia Normal'),
+                        })
+                if mods_undo:
+                    dp.save_modifications_batch(excel_p, mods_undo)
+                msg_ok = (
+                    "Acción revertida: Cambio de secuencia deshecho."
+                    if accion == 'CAMBIO_SECUENCIA'
+                    else f"Acción revertida: {len(added_items)} asignación(es) eliminada(s)."
+                )
+                st.success(msg_ok)
+            else:
+                dp.delete_shift_cell(excel_p, hoja, 0, 0, fecha, "", medico, clasif)
+                st.success("Acción revertida: Médico eliminado del día.")
         elif accion == 'MOVE':
             nueva_fecha = la.get('new_date')
             fecha_anterior = la.get('old_date')
@@ -62,6 +101,35 @@ def _ejecutar_deshacer(cargar_datos_fn=None):
                 original_name=str(la.get('new_doc', '')),
                 clasificacion=str(la.get('old_clasif', 'Secuencia Normal'))
             )
+            mods_undo_seq = []
+            for item in la.get('added_items', []):
+                if isinstance(item, dict):
+                    mods_undo_seq.append({
+                        'sheet': item.get('sheet', hoja),
+                        'date': item.get('date'),
+                        'original_name': item.get('doc', medico),
+                        'new_name': '',
+                        'row': 0,
+                        'col': 0,
+                        'type': 'ELIMINAR',
+                        'observaciones': '',
+                        'clasificacion': item.get('clasificacion', 'Secuencia Normal'),
+                    })
+            for item in la.get('deleted_items', []):
+                if isinstance(item, dict):
+                    mods_undo_seq.append({
+                        'sheet': item.get('sheet', hoja),
+                        'date': item.get('date'),
+                        'original_name': '',
+                        'new_name': item.get('doc', medico),
+                        'row': 0,
+                        'col': 0,
+                        'type': 'AGREGAR',
+                        'observaciones': item.get('obs', ''),
+                        'clasificacion': item.get('clasificacion', 'Secuencia Normal'),
+                    })
+            if mods_undo_seq:
+                dp.save_modifications_batch(excel_p, mods_undo_seq)
             st.success("Acción revertida: Reemplazo / edición cancelado.")
 
         st.session_state.last_action = None
