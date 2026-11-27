@@ -254,6 +254,11 @@ class TestReplicacionSecuencia(unittest.TestCase):
         self.assertIn("_allowed_doctors_cache", cod_d)
         self.assertIn("previsualizar_replicacion_secuencia", cod_d)
 
+        with open(os.path.join(PROJECT_DIR, "estilos", "styles.py"), "r", encoding="utf-8") as f:
+            cod_s = f.read()
+        self.assertIn('btn_agregar_medico"] button:focus:not(:disabled)', cod_s)
+        self.assertIn('dialogEnterSmooth', cod_s)
+
 
 if __name__ == "__main__":
     unittest.main()

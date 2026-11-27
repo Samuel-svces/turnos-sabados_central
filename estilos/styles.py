@@ -1290,7 +1290,7 @@ def apply_styles():
         align-items: center !important;
         gap: 8px !important;
         pointer-events: none !important;
-        animation: fadeInPill 0.18s ease-out !important;
+        animation: fadeInPill 180ms cubic-bezier(0.23, 1, 0.32, 1) 120ms both !important;
     }
     @keyframes fadeInPill {
         from { opacity: 0; transform: translateY(10px); }
@@ -3480,46 +3480,87 @@ def apply_styles():
     }
 
     div[class*="st-key-btn_agregar_medico"] button:active:not(:disabled),
+    div[class*="st-key-btn_agregar_medico"] button:focus:not(:disabled),
+    div[class*="st-key-btn_agregar_medico"] button:focus-visible:not(:disabled),
+    div[data-testid="stDialog"] div[class*="st-key-btn_agregar_medico"] button:active:not(:disabled),
+    div[data-testid="stDialog"] div[class*="st-key-btn_agregar_medico"] button:focus:not(:disabled),
     div[class*="st-key-btn_confirmar_drag_drop"] button:active:not(:disabled),
+    div[class*="st-key-btn_confirmar_drag_drop"] button:focus:not(:disabled),
     button[data-testid*="btn_confirmar_drag_drop"]:active:not(:disabled),
+    button[data-testid*="btn_confirmar_drag_drop"]:focus:not(:disabled),
     div[data-testid="stDialog"] div[class*="st-key-btn_confirmar_drag_drop"] button:active:not(:disabled),
+    div[data-testid="stDialog"] div[class*="st-key-btn_confirmar_drag_drop"] button:focus:not(:disabled),
     div[role="dialog"] div[class*="st-key-btn_confirmar_drag_drop"] button:active:not(:disabled),
+    div[role="dialog"] div[class*="st-key-btn_confirmar_drag_drop"] button:focus:not(:disabled),
     div[class*="st-key-btn_admin_iniciar_sesion"] button:active:not(:disabled),
+    div[class*="st-key-btn_admin_iniciar_sesion"] button:focus:not(:disabled),
     div.st-key-btn_admin_iniciar_sesion button:active:not(:disabled),
+    div.st-key-btn_admin_iniciar_sesion button:focus:not(:disabled),
     div[data-testid="stPopoverBody"] div[class*="st-key-btn_admin_iniciar_sesion"] button:active:not(:disabled),
+    div[data-testid="stPopoverBody"] div[class*="st-key-btn_admin_iniciar_sesion"] button:focus:not(:disabled),
     div[data-testid="stPopoverBody"] button[data-testid*="btn_admin_iniciar_sesion"]:active:not(:disabled),
+    div[data-testid="stPopoverBody"] button[data-testid*="btn_admin_iniciar_sesion"]:focus:not(:disabled),
     button[data-testid*="btn_admin_iniciar_sesion"]:active:not(:disabled),
+    button[data-testid*="btn_admin_iniciar_sesion"]:focus:not(:disabled),
     .admin-login-btn-wrap + div button:active:not(:disabled),
+    .admin-login-btn-wrap + div button:focus:not(:disabled),
     div:has(.admin-login-btn-wrap) button:active:not(:disabled),
+    div:has(.admin-login-btn-wrap) button:focus:not(:disabled),
     div[class*="st-key-btn_admin_cerrar_sesion"] button:active:not(:disabled),
+    div[class*="st-key-btn_admin_cerrar_sesion"] button:focus:not(:disabled),
     div[data-testid="stPopoverBody"] div[class*="st-key-btn_admin_cerrar_sesion"] button:active:not(:disabled),
+    div[data-testid="stPopoverBody"] div[class*="st-key-btn_admin_cerrar_sesion"] button:focus:not(:disabled),
     button[data-testid*="btn_admin_cerrar_sesion"]:active:not(:disabled),
+    button[data-testid*="btn_admin_cerrar_sesion"]:focus:not(:disabled),
     div[class*="st-key-btn_admin_sincronizar_sp"] button:active:not(:disabled),
+    div[class*="st-key-btn_admin_sincronizar_sp"] button:focus:not(:disabled),
     div[data-testid="stPopoverBody"] div[class*="st-key-btn_admin_sincronizar_sp"] button:active:not(:disabled),
-    button[data-testid*="btn_admin_sincronizar_sp"]:active:not(:disabled) {
+    div[data-testid="stPopoverBody"] div[class*="st-key-btn_admin_sincronizar_sp"] button:focus:not(:disabled),
+    button[data-testid*="btn_admin_sincronizar_sp"]:active:not(:disabled),
+    button[data-testid*="btn_admin_sincronizar_sp"]:focus:not(:disabled) {
         background: #1670cb !important;
         background-color: #1670cb !important;
         border-color: #1670cb !important;
+        color: #ffffff !important;
         transform: translateY(0px) !important;
-        box-shadow: 0 1px 3px rgba(29, 136, 243, 0.2) !important;
+        box-shadow: 0 0 0 3px rgba(29, 136, 243, 0.25), 0 1px 3px rgba(29, 136, 243, 0.2) !important;
     }
 
     div[class*="st-key-btn_agregar_medico"] button:active:not(:disabled) *,
+    div[class*="st-key-btn_agregar_medico"] button:focus:not(:disabled) *,
+    div[class*="st-key-btn_agregar_medico"] button:focus-visible:not(:disabled) *,
+    div[data-testid="stDialog"] div[class*="st-key-btn_agregar_medico"] button:active:not(:disabled) *,
+    div[data-testid="stDialog"] div[class*="st-key-btn_agregar_medico"] button:focus:not(:disabled) *,
     div[class*="st-key-btn_confirmar_drag_drop"] button:active:not(:disabled) *,
+    div[class*="st-key-btn_confirmar_drag_drop"] button:focus:not(:disabled) *,
     button[data-testid*="btn_confirmar_drag_drop"]:active:not(:disabled) *,
+    button[data-testid*="btn_confirmar_drag_drop"]:focus:not(:disabled) *,
     div[data-testid="stDialog"] div[class*="st-key-btn_confirmar_drag_drop"] button:active:not(:disabled) *,
+    div[data-testid="stDialog"] div[class*="st-key-btn_confirmar_drag_drop"] button:focus:not(:disabled) *,
     div[role="dialog"] div[class*="st-key-btn_confirmar_drag_drop"] button:active:not(:disabled) *,
+    div[role="dialog"] div[class*="st-key-btn_confirmar_drag_drop"] button:focus:not(:disabled) *,
     div[class*="st-key-btn_admin_iniciar_sesion"] button:active:not(:disabled) *,
+    div[class*="st-key-btn_admin_iniciar_sesion"] button:focus:not(:disabled) *,
     div[data-testid="stPopoverBody"] div[class*="st-key-btn_admin_iniciar_sesion"] button:active:not(:disabled) *,
+    div[data-testid="stPopoverBody"] div[class*="st-key-btn_admin_iniciar_sesion"] button:focus:not(:disabled) *,
     button[data-testid*="btn_admin_iniciar_sesion"]:active:not(:disabled) *,
+    button[data-testid*="btn_admin_iniciar_sesion"]:focus:not(:disabled) *,
     .admin-login-btn-wrap + div button:active:not(:disabled) *,
+    .admin-login-btn-wrap + div button:focus:not(:disabled) *,
     div:has(.admin-login-btn-wrap) button:active:not(:disabled) *,
+    div:has(.admin-login-btn-wrap) button:focus:not(:disabled) *,
     div[class*="st-key-btn_admin_cerrar_sesion"] button:active:not(:disabled) *,
+    div[class*="st-key-btn_admin_cerrar_sesion"] button:focus:not(:disabled) *,
     div[data-testid="stPopoverBody"] div[class*="st-key-btn_admin_cerrar_sesion"] button:active:not(:disabled) *,
+    div[data-testid="stPopoverBody"] div[class*="st-key-btn_admin_cerrar_sesion"] button:focus:not(:disabled) *,
     button[data-testid*="btn_admin_cerrar_sesion"]:active:not(:disabled) *,
+    button[data-testid*="btn_admin_cerrar_sesion"]:focus:not(:disabled) *,
     div[class*="st-key-btn_admin_sincronizar_sp"] button:active:not(:disabled) *,
+    div[class*="st-key-btn_admin_sincronizar_sp"] button:focus:not(:disabled) *,
     div[data-testid="stPopoverBody"] div[class*="st-key-btn_admin_sincronizar_sp"] button:active:not(:disabled) *,
-    button[data-testid*="btn_admin_sincronizar_sp"]:active:not(:disabled) * {
+    div[data-testid="stPopoverBody"] div[class*="st-key-btn_admin_sincronizar_sp"] button:focus:not(:disabled) *,
+    button[data-testid*="btn_admin_sincronizar_sp"]:active:not(:disabled) *,
+    button[data-testid*="btn_admin_sincronizar_sp"]:focus:not(:disabled) * {
         color: #ffffff !important;
         fill: #ffffff !important;
     }
@@ -4034,11 +4075,20 @@ def apply_styles():
         display: inline-block !important;
     }
 
-    /* Entrada GPU fluida para modales y popovers sin recalcular layout */
+    /* Entrada GPU amigable y orgánica para modales, backdrop y popovers */
+    @keyframes dialogBackdropEnter {
+        from {
+            opacity: 0;
+        }
+        to {
+            opacity: 1;
+        }
+    }
+
     @keyframes dialogEnterSmooth {
         from {
             opacity: 0;
-            transform: scale(0.97) translateY(4px);
+            transform: scale(0.96) translateY(8px);
         }
         to {
             opacity: 1;
@@ -4046,25 +4096,61 @@ def apply_styles():
         }
     }
 
-    div[data-testid="stDialog"] div[role="dialog"] {
-        animation: dialogEnterSmooth 150ms cubic-bezier(0.23, 1, 0.32, 1) !important;
+    @keyframes popoverEnterSmooth {
+        from {
+            opacity: 0;
+            transform: scale(0.96);
+        }
+        to {
+            opacity: 1;
+            transform: scale(1);
+        }
+    }
+
+    @keyframes dialogFadeReduced {
+        from { opacity: 0; }
+        to { opacity: 1; }
+    }
+
+    div[data-testid="stModalBackdrop"],
+    div[data-baseweb="modal-backdrop"] {
+        animation: dialogBackdropEnter 240ms cubic-bezier(0.23, 1, 0.32, 1) both !important;
+    }
+
+    div[data-baseweb="modal"] div[role="dialog"],
+    div[data-testid="stDialog"] {
+        transform-origin: center center !important;
+        animation: dialogEnterSmooth 260ms cubic-bezier(0.23, 1, 0.32, 1) both !important;
         will-change: transform, opacity;
     }
 
+    div[data-testid="stPopoverBody"] {
+        animation: popoverEnterSmooth 180ms cubic-bezier(0.23, 1, 0.32, 1) both !important;
+    }
+
     div[data-testid="stDialog"] div[data-testid="stButton"] button,
+    div[data-baseweb="modal"] div[role="dialog"] div[data-testid="stButton"] button,
     div[data-testid="stPopoverBody"] div[data-testid="stButton"] button {
         transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease, box-shadow 0.15s ease, transform 0.12s cubic-bezier(0.23, 1, 0.32, 1) !important;
     }
 
     div[data-testid="stDialog"] div[data-testid="stButton"] button:active:not(:disabled),
+    div[data-baseweb="modal"] div[role="dialog"] div[data-testid="stButton"] button:active:not(:disabled),
     div[data-testid="stPopoverBody"] div[data-testid="stButton"] button:active:not(:disabled) {
         transform: scale(0.97) !important;
     }
 
     @media (prefers-reduced-motion: reduce) {
-        div[data-testid="stDialog"] div[role="dialog"],
+        div[data-baseweb="modal"] div[role="dialog"],
+        div[data-testid="stDialog"],
+        div[data-testid="stPopoverBody"] {
+            animation: dialogFadeReduced 160ms ease-out both !important;
+        }
+        div[data-testid="stModalBackdrop"],
+        div[data-baseweb="modal-backdrop"],
         .modal-loading-overlay,
-        .skeleton-shimmer-box {
+        .skeleton-shimmer-box,
+        .drag-drop-loading-pill {
             animation: none !important;
         }
     }
