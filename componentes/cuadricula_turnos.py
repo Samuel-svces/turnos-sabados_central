@@ -34,10 +34,11 @@ def _init_estado_columnas():
 
 
 def _nombres_unicos(df_dia: pd.DataFrame) -> list:
-    """Nombres únicos y válidos de un sábado conservando el orden original."""
+    """Nombres únicos y válidos de un sábado ordenados alfabéticamente de la A a la Z."""
     if df_dia is None or df_dia.empty or 'Supernumerary' not in df_dia.columns:
         return []
-    return [n for n in dict.fromkeys(df_dia['Supernumerary'].tolist()) if isinstance(n, str) and n.strip()]
+    unicos = [n for n in dict.fromkeys(df_dia['Supernumerary'].tolist()) if isinstance(n, str) and n.strip()]
+    return sorted(unicos, key=dp.normalize_name_no_accents)
 
 
 def _seleccion_actual(sat_date, nombres: list) -> set:
@@ -49,7 +50,7 @@ def _seleccion_actual(sat_date, nombres: list) -> set:
 
 
 def _aplicar_filtro_orden(df_dia: pd.DataFrame, sat_date) -> pd.DataFrame:
-    """Aplica el filtro por nombre y el orden guardados para una columna."""
+    """Aplica el filtro por nombre y el orden guardados para una columna (A → Z por defecto)."""
     if df_dia is None or df_dia.empty:
         return df_dia
 
@@ -58,7 +59,7 @@ def _aplicar_filtro_orden(df_dia: pd.DataFrame, sat_date) -> pd.DataFrame:
     if visibles != set(nombres):
         df_dia = df_dia[df_dia['Supernumerary'].isin(visibles)]
 
-    orden = st.session_state.column_sorts.get(sat_date, "natural")
+    orden = st.session_state.column_sorts.get(sat_date, "asc")
     if orden == "asc":
         df_dia = df_dia.assign(_orden=df_dia['Supernumerary'].map(dp.normalize_name_no_accents)).sort_values(by='_orden').drop(columns='_orden')
     elif orden == "desc":
@@ -87,7 +88,7 @@ def _render_menu_excel(sat_date, nombres: list, prefijo: str, pop_key: str):
 
     def _cb_borrar_filtro():
         st.session_state.column_filters[sat_date] = None
-        st.session_state.column_sorts[sat_date] = "natural"
+        st.session_state.column_sorts[sat_date] = "asc"
         st.session_state[txt_key] = ""
         for idx in range(len(nombres)):
             st.session_state[_clave_checkbox(sat_date, prefijo, idx)] = True
@@ -147,9 +148,9 @@ def _render_menu_excel(sat_date, nombres: list, prefijo: str, pop_key: str):
         on_click=_cb_ord_desc
     )
 
-    orden_actual = st.session_state.column_sorts.get(sat_date, "natural")
+    orden_actual = st.session_state.column_sorts.get(sat_date, "asc")
     filtro_actual = st.session_state.column_filters.get(sat_date)
-    tiene_filtro = (orden_actual != "natural") or (filtro_actual is not None)
+    tiene_filtro = (orden_actual != "asc") or (filtro_actual is not None)
 
     etiqueta_borrar = f"Borrar filtro de '{sat_date.day} {dp.MONTH_NAMES_SP[sat_date.month]}'"
     st.button(
@@ -232,7 +233,7 @@ def _render_encabezado_columna(sat_date, total: int, visibles: int, es_festivo: 
     if es_festivo:
         texto += " (FESTIVO)"
 
-    orden = st.session_state.column_sorts.get(sat_date, "natural")
+    orden = st.session_state.column_sorts.get(sat_date, "asc")
     if orden == "asc":
         texto += " ▲"
     elif orden == "desc":
@@ -980,7 +981,7 @@ def renderizar_cuadricula(df_shifts: pd.DataFrame, df_super: pd.DataFrame, searc
                     if filter_val != "Todos":
                         date_shifts = date_shifts[date_shifts['Classification'].str.contains(filter_val, na=False, case=False)]
                     
-                    sort_type = st.session_state.column_sorts.get(sat_date, "natural")
+                    sort_type = st.session_state.column_sorts.get(sat_date, "asc")
 
                     texto_header = f"{sat_date.day} {dp.MONTH_NAMES_SP[sat_date.month]} {sat_date.year}"
                     etiqueta_medicos = "Médico" if num_doctors_all == 1 else "Médicos"
@@ -994,14 +995,18 @@ def renderizar_cuadricula(df_shifts: pd.DataFrame, df_super: pd.DataFrame, searc
 
                     st.markdown("<div class='date-header-marker sat-header-pub-marker'></div>", unsafe_allow_html=True)
                     if st.button(texto_header, key=f"btn_ordenar_pub_{sat_date}", use_container_width=True):
-                        st.session_state.column_sorts[sat_date] = "natural" if sort_type == "asc" else "asc"
+                        st.session_state.column_sorts[sat_date] = "desc" if sort_type == "asc" else "asc"
                         st.rerun()
 
-                    # Lista de médicos en modo usuario: ordenada de la A a la Z si sort_type es 'asc', o natural
+                    # Lista de médicos en modo usuario: A → Z por defecto, con alternancia Z → A
                     if sort_type == "asc":
                         date_shifts_loop = date_shifts.assign(
                             _orden=date_shifts['Supernumerary'].map(dp.normalize_name_no_accents)
                         ).sort_values(by='_orden').drop(columns='_orden')
+                    elif sort_type == "desc":
+                        date_shifts_loop = date_shifts.assign(
+                            _orden=date_shifts['Supernumerary'].map(dp.normalize_name_no_accents)
+                        ).sort_values(by='_orden', ascending=False).drop(columns='_orden')
                     else:
                         date_shifts_loop = date_shifts
 

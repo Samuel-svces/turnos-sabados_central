@@ -259,6 +259,31 @@ class TestReplicacionSecuencia(unittest.TestCase):
         self.assertIn('btn_agregar_medico"] button:focus:not(:disabled)', cod_s)
         self.assertIn('dialogEnterSmooth', cod_s)
 
+    def test_08_orden_por_defecto_a_a_la_z(self):
+        """Verifica que las columnas se ordenen de la A a la Z por defecto (sin importar tildes)."""
+        import streamlit as st
+        from componentes import cuadricula_turnos as ct
+
+        sat = datetime.date(2026, 11, 28)
+        st.session_state.column_sorts = {}
+        st.session_state.column_filters = {}
+
+        df_dia = pd.DataFrame([
+            {'Date': sat, 'Supernumerary': 'ZULMA PEREZ'},
+            {'Date': sat, 'Supernumerary': 'ÁLVARO GÓMEZ'},
+            {'Date': sat, 'Supernumerary': 'CARLOS DIAZ'},
+        ])
+
+        nombres = ct._nombres_unicos(df_dia)
+        self.assertEqual(nombres, ['ÁLVARO GÓMEZ', 'CARLOS DIAZ', 'ZULMA PEREZ'])
+
+        df_ord = ct._aplicar_filtro_orden(df_dia, sat)
+        self.assertEqual(df_ord['Supernumerary'].tolist(), ['ÁLVARO GÓMEZ', 'CARLOS DIAZ', 'ZULMA PEREZ'])
+
+        with open(os.path.join(PROJECT_DIR, "componentes", "cuadricula_turnos.py"), "r", encoding="utf-8") as f:
+            cod_c = f.read()
+        self.assertIn('st.session_state.column_sorts.get(sat_date, "asc")', cod_c)
+
 
 if __name__ == "__main__":
     unittest.main()
