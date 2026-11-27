@@ -455,7 +455,7 @@ def renderizar_buscador(cargar_datos_fn=None):
         if (spanTxt) spanTxt.textContent = texto;
         setTimeout(() => {
             if (pill && pill.parentNode) pill.parentNode.removeChild(pill);
-        }, 1800);
+        }, 3500);
     }
 
     function vincularFiltrosExcel() {
@@ -734,12 +734,35 @@ def renderizar_buscador(cargar_datos_fn=None):
     function inicializarDragAndDrop() {
         const parentDoc = (window.parent && window.parent.document) ? window.parent.document : document;
 
-        // Ocultar preventivamente los contenedores del puente en el DOM
+        // Ocultar fuera de pantalla los contenedores del puente una sola vez (SIN display:none para que React procese eventos)
         const bridgeElements = parentDoc.querySelectorAll('div[class*="st-key-bridge_drag_drop_payload"], div[class*="st-key-btn_trigger_drag_drop"], .drag-drop-bridge-container');
         bridgeElements.forEach(el => {
-            el.style.setProperty('display', 'none', 'important');
+            if (el.dataset.bridgeStyled === "true") return;
+            el.dataset.bridgeStyled = "true";
+            el.style.setProperty('position', 'fixed', 'important');
+            el.style.setProperty('left', '-9999px', 'important');
+            el.style.setProperty('top', '-9999px', 'important');
+            el.style.setProperty('width', '1px', 'important');
+            el.style.setProperty('height', '1px', 'important');
+            el.style.setProperty('opacity', '0', 'important');
+            el.style.setProperty('pointer-events', 'none', 'important');
+            el.style.setProperty('overflow', 'hidden', 'important');
+            el.style.removeProperty('display');
+            el.style.removeProperty('visibility');
             const cont = el.closest('div[data-testid="stElementContainer"]');
-            if (cont) cont.style.setProperty('display', 'none', 'important');
+            if (cont && cont.dataset.bridgeStyled !== "true") {
+                cont.dataset.bridgeStyled = "true";
+                cont.style.setProperty('position', 'fixed', 'important');
+                cont.style.setProperty('left', '-9999px', 'important');
+                cont.style.setProperty('top', '-9999px', 'important');
+                cont.style.setProperty('width', '1px', 'important');
+                cont.style.setProperty('height', '1px', 'important');
+                cont.style.setProperty('opacity', '0', 'important');
+                cont.style.setProperty('pointer-events', 'none', 'important');
+                cont.style.setProperty('overflow', 'hidden', 'important');
+                cont.style.removeProperty('display');
+                cont.style.removeProperty('visibility');
+            }
         });
 
         // Función dinámica para obtener siempre las columnas vivas en el DOM
@@ -776,34 +799,60 @@ def renderizar_buscador(cargar_datos_fn=None):
         let currentDropCol = null;
 
         colMarkers.forEach(col => {
-            const marker = col.querySelector('.saturday-col-marker');
-            const colDate = marker ? marker.getAttribute('data-sat-date') : null;
-
             // 1. Configurar botones de médicos como arrastrables
             const wraps = col.querySelectorAll('.doc-admin-card-wrap');
             wraps.forEach(wrap => {
                 const container = wrap.closest('div[data-testid="stElementContainer"]');
                 if (!container) return;
-                const nextContainer = container.nextElementSibling;
+                let nextContainer = container.nextElementSibling;
+                if (nextContainer && !nextContainer.querySelector('button') && !nextContainer.querySelector('.doc-admin-card-wrap') && nextContainer.nextElementSibling) {
+                    nextContainer = nextContainer.nextElementSibling;
+                }
                 const btn = nextContainer ? nextContainer.querySelector('button') : null;
-                if (!btn || btn.dataset.dragInitialized) return;
+                if (!btn) return;
 
+                if (btn.getAttribute('draggable') !== 'true') {
+                    btn.setAttribute('draggable', 'true');
+                }
+                if (!btn.classList.contains('doc-draggable-card')) {
+                    btn.classList.add('doc-draggable-card');
+                }
+                if (!btn.dataset.dragChildrenBound) {
+                    btn.dataset.dragChildrenBound = "true";
+                    btn.querySelectorAll('*').forEach(ch => {
+                        ch.setAttribute('draggable', 'false');
+                    });
+                }
+
+                if (btn.dataset.dragInitialized) return;
                 btn.dataset.dragInitialized = "true";
-                btn.setAttribute('draggable', 'true');
-                btn.classList.add('doc-draggable-card');
 
                 let isDraggingCard = false;
+
+                btn.addEventListener('mousedown', () => {
+                    isDraggingCard = false;
+                    btn.dataset.isDragging = "false";
+                });
 
                 btn.addEventListener('dragstart', (e) => {
                     isDraggingCard = true;
                     btn.dataset.isDragging = "true";
+
+                    // Leer metadatos en vivo desde el DOM actual (evita cierres obsoletos si React reordenó tarjetas)
+                    const liveBtnCont = btn.closest('div[data-testid="stElementContainer"]');
+                    const livePrevCont = liveBtnCont ? liveBtnCont.previousElementSibling : null;
+                    const liveWrap = (livePrevCont ? livePrevCont.querySelector('.doc-admin-card-wrap') : null) || wrap;
+                    const liveCol = btn.closest('div[data-testid="stColumn"], div[data-testid="column"]');
+                    const liveColMarker = liveCol ? liveCol.querySelector('.saturday-col-marker') : null;
+                    const liveColDate = liveColMarker ? liveColMarker.getAttribute('data-sat-date') : null;
+
                     const data = {
-                        doctor: wrap.getAttribute('data-doc'),
-                        source_date: wrap.getAttribute('data-date') || colDate,
-                        row: parseInt(wrap.getAttribute('data-row') || '0'),
-                        col: parseInt(wrap.getAttribute('data-col') || '0'),
-                        sheet: wrap.getAttribute('data-sheet'),
-                        clasificacion: wrap.getAttribute('data-clasif') || 'Secuencia Normal'
+                        doctor: liveWrap.getAttribute('data-doc'),
+                        source_date: liveWrap.getAttribute('data-date') || liveColDate,
+                        row: parseInt(liveWrap.getAttribute('data-row') || '0'),
+                        col: parseInt(liveWrap.getAttribute('data-col') || '0'),
+                        sheet: liveWrap.getAttribute('data-sheet'),
+                        clasificacion: liveWrap.getAttribute('data-clasif') || 'Secuencia Normal'
                     };
                     e.dataTransfer.setData('text/plain', JSON.stringify(data));
                     e.dataTransfer.effectAllowed = 'move';
@@ -860,6 +909,15 @@ def renderizar_buscador(cargar_datos_fn=None):
             // 2. Configurar columna como zona de soltado (Drop Target optimizado sin sobrecarga)
             if (!col.dataset.dropTargetBound) {
                 col.dataset.dropTargetBound = "true";
+
+                col.addEventListener('dragenter', (e) => {
+                    e.preventDefault();
+                    if (col.classList.contains('saturday-col-blocked-sequence')) {
+                        if (e.dataTransfer) e.dataTransfer.dropEffect = 'none';
+                        return;
+                    }
+                    if (e.dataTransfer) e.dataTransfer.dropEffect = 'move';
+                });
 
                 col.addEventListener('dragover', (e) => {
                     e.preventDefault();
@@ -931,7 +989,7 @@ def renderizar_buscador(cargar_datos_fn=None):
                         data.target_date = targetDate;
 
                         // Notificación visual inmediata
-                        mostrarIndicadorCargaPanel();
+                        mostrarIndicadorCargaPanel("Abriendo panel de traslado...");
 
                         let targetInput = parentDoc.querySelector('div[class*="st-key-bridge_drag_drop_payload"] input, input[aria-label="dd_bridge_input"]');
                         if (!targetInput) {
@@ -956,16 +1014,19 @@ def renderizar_buscador(cargar_datos_fn=None):
                             }
                         }
 
-                        // Asignar el payload al input puente y comprometer el valor en el estado de Streamlit
-                        if (targetInput) {
-                            const nativeInputValueSetter = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, "value").set;
-                            nativeInputValueSetter.call(targetInput, JSON.stringify(data));
-                            targetInput.dispatchEvent(new Event('input', { bubbles: true }));
-                            targetInput.dispatchEvent(new Event('change', { bubbles: true }));
+                        const parentWin = (targetInput && targetInput.ownerDocument && targetInput.ownerDocument.defaultView) || window.parent || window;
 
-                            // Disparar Enter para que el componente React de Streamlit registre y transmita el valor
-                            targetInput.focus();
-                            targetInput.dispatchEvent(new KeyboardEvent('keydown', {
+                        // Asignar el payload al input puente y confirmarlo con Enter en un único rerun atómico (sin clic paralelo que cierre el diálogo)
+                        if (targetInput) {
+                            const setter = Object.getOwnPropertyDescriptor(parentWin.HTMLInputElement.prototype, "value")?.set;
+                            if (setter) setter.call(targetInput, JSON.stringify(data));
+                            else targetInput.value = JSON.stringify(data);
+                            if (targetInput._valueTracker) {
+                                targetInput._valueTracker.setValue("__dd_reset__");
+                            }
+                            targetInput.dispatchEvent(new parentWin.Event('input', { bubbles: true }));
+                            targetInput.dispatchEvent(new parentWin.Event('change', { bubbles: true }));
+                            targetInput.dispatchEvent(new parentWin.KeyboardEvent('keydown', {
                                 bubbles: true,
                                 cancelable: true,
                                 key: 'Enter',
@@ -973,14 +1034,8 @@ def renderizar_buscador(cargar_datos_fn=None):
                                 keyCode: 13,
                                 which: 13
                             }));
-                            targetInput.blur();
-                        }
-
-                        // Respaldo de activación para garantizar la apertura inmediata del panel
-                        if (targetBtn) {
-                            setTimeout(() => {
-                                targetBtn.click();
-                            }, 50);
+                        } else if (targetBtn) {
+                            targetBtn.click();
                         }
                     } catch (err) {
                         console.error("Error al procesar drop:", err);
@@ -1271,9 +1326,11 @@ def renderizar_buscador(cargar_datos_fn=None):
     }
 
     if (!_parentWinObs._popoverFilterObserver) {
+        let syncGridRaf = null;
         _parentWinObs._popoverFilterObserver = new MutationObserver((mutations) => {
             let foundPopover = false;
             let foundDialog = false;
+            let foundGridUpdate = false;
             for (let m of mutations) {
                 for (let n of m.addedNodes) {
                     if (n.nodeType !== 1) continue;
@@ -1286,13 +1343,25 @@ def renderizar_buscador(cargar_datos_fn=None):
                     )) {
                         foundPopover = true;
                     }
-                    if (foundPopover && foundDialog) break;
+                    if (!foundGridUpdate && (
+                        (n.matches && (n.matches('.doc-admin-card-wrap, .saturday-col-marker, .doc-btn-wrap, .custom-search-marker, [class*="st-key-pop_turno_"], [data-testid="stColumn"]'))) ||
+                        (n.querySelector && (n.querySelector('.doc-admin-card-wrap, .saturday-col-marker, .doc-btn-wrap, [class*="st-key-pop_turno_"]')))
+                    )) {
+                        foundGridUpdate = true;
+                    }
                 }
-                if (foundPopover && foundDialog) break;
             }
             if (foundDialog) {
                 parentDoc.querySelectorAll('.drag-drop-loading-pill').forEach(el => {
                     if (el && el.parentNode) el.parentNode.removeChild(el);
+                });
+            }
+            if (foundGridUpdate) {
+                if (syncGridRaf) _parentWinObs.cancelAnimationFrame(syncGridRaf);
+                syncGridRaf = _parentWinObs.requestAnimationFrame(() => {
+                    desactivarSkeletonCarga();
+                    vincularBuscadorReactivo();
+                    inicializarDragAndDrop();
                 });
             }
             if (foundPopover) {

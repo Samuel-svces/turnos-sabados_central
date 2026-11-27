@@ -728,11 +728,12 @@ def renderizar_cuadricula(df_shifts: pd.DataFrame, df_super: pd.DataFrame, searc
                 import json
                 try:
                     st.session_state["active_drag_drop_payload"] = json.loads(payload_str)
+                    st.session_state["dd_dialog_seq"] = st.session_state.get("dd_dialog_seq", 0) + 1
                 except Exception as e_json:
                     print("Error deserializando drag drop payload:", e_json)
                 st.session_state["bridge_drag_drop_payload"] = ""
 
-        # Puente reactivo oculto para Drag & Drop entre columnas de sábados
+        # Puente reactivo oculto fuera de pantalla para Drag & Drop (sin display:none para que React procese eventos)
         st.markdown("""
         <style>
         div[class*="st-key-bridge_drag_drop_payload"],
@@ -740,17 +741,18 @@ def renderizar_cuadricula(df_shifts: pd.DataFrame, df_super: pd.DataFrame, searc
         div[data-testid="stElementContainer"]:has(div[class*="st-key-bridge_drag_drop_payload"]),
         div[data-testid="stElementContainer"]:has(div[class*="st-key-btn_trigger_drag_drop"]),
         .drag-drop-bridge-container {
-            display: none !important;
-            visibility: hidden !important;
-            height: 0px !important;
+            position: fixed !important;
+            left: -9999px !important;
+            top: -9999px !important;
+            width: 1px !important;
+            height: 1px !important;
             min-height: 0px !important;
-            max-height: 0px !important;
+            max-height: 1px !important;
             margin: 0 !important;
             padding: 0 !important;
-            position: absolute !important;
-            left: -9999px !important;
             pointer-events: none !important;
             opacity: 0 !important;
+            overflow: hidden !important;
         }
         </style>
         <div class='drag-drop-bridge-container'></div>
@@ -773,6 +775,7 @@ def renderizar_cuadricula(df_shifts: pd.DataFrame, df_super: pd.DataFrame, searc
             import json
             try:
                 st.session_state["active_drag_drop_payload"] = json.loads(raw_payload)
+                st.session_state["dd_dialog_seq"] = st.session_state.get("dd_dialog_seq", 0) + 1
             except Exception as e_json:
                 print("Error deserializando drag drop payload directo:", e_json)
             st.session_state["bridge_drag_drop_payload"] = ""

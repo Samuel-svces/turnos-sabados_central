@@ -906,12 +906,13 @@ def show_drag_drop_action_dialog(payload, load_app_data_func):
         if ya_trabaja_destino:
             st.error(f"⚠️ Restricción de programación: El médico {doctor_name} ya tiene un turno programado el {target_str}. No puede duplicarse ni trasladarse a este sábado.")
 
+    dd_seq = st.session_state.get("dd_dialog_seq", 0)
     opciones_accion = [
         "Cambio de turno",
         "Compensación de turno",
         "Cambia de secuencia"
     ]
-    accion_sel = st.radio("Acción a realizar:", opciones_accion, index=0)
+    accion_sel = st.radio("Acción a realizar:", opciones_accion, index=0, key=f"dd_action_{dd_seq}")
 
     # 1. OPCIÓN CAMBIO DE TURNO (Solo supernumerarios en su secuencia normal para ese sábado)
     swap_peer = None
@@ -919,7 +920,11 @@ def show_drag_drop_action_dialog(payload, load_app_data_func):
         target_docs = get_candidatos_intercambio(df_s, target_date, doctor_name)
 
         if target_docs:
-            swap_peer = st.selectbox("Seleccione el médico con quien intercambia turno:", target_docs)
+            swap_peer = st.selectbox(
+                "Seleccione el médico con quien intercambia turno:",
+                target_docs,
+                key=f"dd_swap_peer_{dd_seq}"
+            )
             if swap_peer:
                 st.markdown(f"""
                 <div class="swap-summary-card">
@@ -950,24 +955,29 @@ def show_drag_drop_action_dialog(payload, load_app_data_func):
             st.warning(f"No hay supernumerarios de secuencia normal programados el {target_str} disponibles para realizar el cambio.")
             swap_peer = None
 
-        obs_val = st.text_input("Observaciones:", value="", key="dd_obs_cambio")
+        obs_val = st.text_input("Observaciones:", value="", key=f"dd_obs_cambio_{dd_seq}")
 
     # 2. OPCIÓN COMPENSACIÓN (Conserva el sábado actual y suma el turno de compensación en el sábado destino)
     elif accion_sel == "Compensación de turno":
-        obs_val = st.text_input("Observaciones:", value="", key="dd_obs_comp")
+        obs_val = st.text_input("Observaciones:", value="", key=f"dd_obs_comp_{dd_seq}")
 
     # 3. OPCIÓN CAMBIO DE SECUENCIA (Elimina secuencia anterior y replica la nueva secuencia completa)
     else:
-        obs_val = st.text_input("Observaciones:", value="", key="dd_obs_sec")
+        obs_val = st.text_input("Observaciones:", value="", key=f"dd_obs_sec_{dd_seq}")
         if not misma_secuencia and not ya_trabaja_destino and target_date:
             fechas_prev = dp.calcular_fechas_secuencia(target_date, weeks_horizon=52, include_base=True)
             if fechas_prev:
                 MESES_DD = ['Enero', 'Febrero', 'Marzo', 'Abril', 'Mayo', 'Junio', 'Julio', 'Agosto', 'Septiembre', 'Octubre', 'Noviembre', 'Diciembre']
+                items_html = "".join(
+                    f"<div style='font-size:0.8rem; color:#17243D; padding:2px 0;'>• <strong>{fd.day} {MESES_DD[fd.month-1]} {fd.year}</strong></div>"
+                    for fd in fechas_prev
+                )
                 with st.expander(f"📅 Nueva secuencia: se programará en {len(fechas_prev)} sábados", expanded=False):
                     st.caption("Se limpiarán los turnos futuros de la secuencia anterior y se replicará en:")
-                    cols_dd = st.columns(3)
-                    for i, fd in enumerate(fechas_prev):
-                        cols_dd[i % 3].markdown(f"• **{fd.day} {MESES_DD[fd.month-1]} {fd.year}**")
+                    st.markdown(
+                        f"<div style='display:grid; grid-template-columns:repeat(3, minmax(0, 1fr)); gap:4px 10px;'>{items_html}</div>",
+                        unsafe_allow_html=True
+                    )
 
     st.markdown("<div style='margin-top: 1rem;'></div>", unsafe_allow_html=True)
     c_btn1, c_btn2 = st.columns([1, 1])
@@ -985,7 +995,14 @@ def show_drag_drop_action_dialog(payload, load_app_data_func):
 
                 if accion_sel == "Cambio de turno":
                     # 1. CAMBIO DE TURNO (SWAP)
-                    peer_match = df_s[(df_s['Date'] == target_date) & (df_s['Supernumerary'] == swap_peer)] if not df_s.empty else pd.DataFrame()
+                    peer_match = pd.DataFrame()
+                    if not df_s.empty and 'Date' in df_s.columns and 'Supernumerary' in df_s.columns:
+                        swap_peer_norm = dp.normalize_name_no_accents(swap_peer)
+                        peer_mask = (
+                            (df_s['Date'].apply(dp._normalize_to_date) == target_date) &
+                            (df_s['Supernumerary'].apply(dp.normalize_name_no_accents) == swap_peer_norm)
+                        )
+                        peer_match = df_s[peer_mask]
                     peer_row = int(peer_match.iloc[0]['Excel_Row']) if not peer_match.empty else 0
                     peer_col = int(peer_match.iloc[0]['Excel_Col']) if not peer_match.empty else 0
                     peer_sheet = str(peer_match.iloc[0]['Sheet']) if not peer_match.empty else sheet_dest
@@ -1016,8 +1033,10 @@ def show_drag_drop_action_dialog(payload, load_app_data_func):
                     dp.save_modifications_batch(excel_path, mods)
 
                     df_upd = df_s.copy()
-                    m_orig = (df_upd['Date'] == source_date) & (df_upd['Supernumerary'] == doctor_name)
-                    m_dest = (df_upd['Date'] == target_date) & (df_upd['Supernumerary'] == swap_peer)
+                    norm_dates = df_upd['Date'].apply(dp._normalize_to_date)
+                    norm_sups = df_upd['Supernumerary'].apply(dp.normalize_name_no_accents)
+                    m_orig = (norm_dates == source_date) & (norm_sups == dp.normalize_name_no_accents(doctor_name))
+                    m_dest = (norm_dates == target_date) & (norm_sups == dp.normalize_name_no_accents(swap_peer))
                     df_upd.loc[m_orig, 'Supernumerary'] = swap_peer
                     df_upd.loc[m_orig, 'Classification'] = f"Cambio de turno con {swap_peer}"
                     df_upd.loc[m_orig, 'Observation'] = obs_val.strip()
@@ -1080,10 +1099,10 @@ def show_drag_drop_action_dialog(payload, load_app_data_func):
                         include_target=True,
                         remove_source_sequence_date=source_date,
                     )
-                    st.session_state.shifts_df = df_upd
 
                     if mods_seq:
                         dp.save_modifications_batch(excel_path, mods_seq)
+                    st.session_state.shifts_df = df_upd
 
                     st.session_state.last_action = {
                         'action': 'CAMBIO_SECUENCIA',

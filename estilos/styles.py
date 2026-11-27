@@ -1177,7 +1177,7 @@ def apply_styles():
         color: #0f4c4c !important;
         font-weight: 700 !important;
         transform: translateY(-1px) !important;
-        transition: all 0.15s ease !important;
+        transition: background-color 150ms ease, border-color 150ms ease, color 150ms ease, box-shadow 150ms ease, transform 120ms cubic-bezier(0.23, 1, 0.32, 1) !important;
     }
 
     button.search-highlight-active *,
@@ -1194,7 +1194,7 @@ def apply_styles():
         transition: opacity 0.15s ease !important;
     }
 
-    /* Ocultar puente de comunicación Drag & Drop y marcadores de metadatos */
+    /* Ocultar puente de comunicación Drag & Drop fuera de pantalla (sin display:none para que React reciba eventos) */
     .drag-drop-bridge-container,
     div.drag-drop-bridge-container,
     div[class*="st-key-bridge_drag_drop_payload"],
@@ -1203,7 +1203,21 @@ def apply_styles():
     div[data-testid="stElementContainer"]:has(div[class*="st-key-btn_trigger_drag_drop"]),
     div[data-testid="stElementContainer"]:has(.drag-drop-bridge-container),
     div[data-testid="stElementContainer"]:has(input[aria-label="dd_bridge_input"]),
-    div[data-testid="stElementContainer"]:has(button[data-testid*="btn_trigger_drag_drop"]),
+    div[data-testid="stElementContainer"]:has(button[data-testid*="btn_trigger_drag_drop"]) {
+        position: fixed !important;
+        left: -9999px !important;
+        top: -9999px !important;
+        width: 1px !important;
+        height: 1px !important;
+        min-height: 0px !important;
+        max-height: 1px !important;
+        margin: 0 !important;
+        padding: 0 !important;
+        pointer-events: none !important;
+        opacity: 0 !important;
+        overflow: hidden !important;
+    }
+
     .doc-admin-card-wrap,
     div[data-testid="stElementContainer"]:has(.doc-admin-card-wrap) {
         display: none !important;
@@ -1290,19 +1304,21 @@ def apply_styles():
         align-items: center !important;
         gap: 8px !important;
         pointer-events: none !important;
-        animation: fadeInPill 180ms cubic-bezier(0.23, 1, 0.32, 1) 120ms both !important;
+        animation: fadeInPill 150ms cubic-bezier(0.23, 1, 0.32, 1) 0ms both !important;
     }
     @keyframes fadeInPill {
         from { opacity: 0; transform: translateY(10px); }
         to { opacity: 1; transform: translateY(0); }
     }
 
-    /* Indicador sutil de columnas destino disponibles (secuencia contraria válida) */
+    /* Indicador sutil de columnas destino disponibles (sin salto de borde de 2px) */
     .saturday-col-droppable-hint {
-        border: 2px dashed #0f9a9b !important;
+        border: 1px dashed #0f9a9b !important;
+        outline: 2px dashed #0f9a9b !important;
+        outline-offset: -2px !important;
         border-radius: 12px !important;
         background-color: #f0fbfb !important;
-        transition: all 0.2s ease !important;
+        transition: background-color 140ms cubic-bezier(0.23, 1, 0.32, 1), outline-color 140ms cubic-bezier(0.23, 1, 0.32, 1) !important;
     }
 
     /* Columna de sábado bloqueada porque pertenece a la misma secuencia quincenal o el médico ya trabaja allí */
@@ -1310,27 +1326,25 @@ def apply_styles():
     div[data-testid="column"].saturday-col-blocked-sequence,
     .saturday-col-blocked-sequence {
         opacity: 0.42 !important;
-        border: 2px dashed #cbd5e1 !important;
+        border: 1px dashed #cbd5e1 !important;
+        outline: 2px dashed #cbd5e1 !important;
+        outline-offset: -2px !important;
         background-color: #f1f5f9 !important;
         border-radius: 12px !important;
         cursor: not-allowed !important;
-        transition: all 0.2s ease !important;
-    }
-
-    div[data-testid="stColumn"].saturday-col-blocked-sequence *,
-    div[data-testid="column"].saturday-col-blocked-sequence *,
-    .saturday-col-blocked-sequence * {
-        cursor: not-allowed !important;
+        transition: opacity 140ms cubic-bezier(0.23, 1, 0.32, 1), background-color 140ms cubic-bezier(0.23, 1, 0.32, 1) !important;
     }
 
     /* Zona de soltado activa (cuando el cursor entra en una columna destino válida) */
     div[data-testid="stColumn"].saturday-col-drop-active:not(.saturday-col-blocked-sequence),
     div[data-testid="column"].saturday-col-drop-active:not(.saturday-col-blocked-sequence) {
         background-color: #e6f7f6 !important;
-        border: 2px dashed #0f9a9b !important;
+        border: 1px solid #0f9a9b !important;
+        outline: 2px dashed #0f9a9b !important;
+        outline-offset: -2px !important;
         border-radius: 12px !important;
         box-shadow: 0 0 16px rgba(15, 154, 155, 0.28) !important;
-        transition: all 0.15s ease !important;
+        transition: background-color 120ms cubic-bezier(0.23, 1, 0.32, 1), box-shadow 120ms cubic-bezier(0.23, 1, 0.32, 1) !important;
     }
 
     /* Estilos para los botones con fondo blanco por defecto y color en hover/active/focus */
@@ -2178,7 +2192,7 @@ def apply_styles():
         margin-bottom: 0 !important;
         margin-left: 12px !important;
         margin-right: 0 !important;
-        transition: all 0.15s ease !important;
+        transition: background-color 150ms ease, border-color 150ms ease, color 150ms ease, box-shadow 150ms ease, transform 120ms cubic-bezier(0.23, 1, 0.32, 1) !important;
     }
 
     div[data-testid="column"]:has(.topbar-user-marker) div[data-testid="stPopover"] button:hover,
@@ -2767,7 +2781,7 @@ def apply_styles():
         align-items: center !important;
         justify-content: center !important;
         text-align: center !important;
-        transition: all 0.15s ease !important;
+        transition: background-color 150ms ease, border-color 150ms ease, color 150ms ease, box-shadow 150ms ease, transform 120ms cubic-bezier(0.23, 1, 0.32, 1) !important;
     }
 
     div[class*="st-key-pop_turno"] button *,
@@ -2824,7 +2838,7 @@ def apply_styles():
         font-size: 0.82rem !important;
         font-weight: 600 !important;
         padding: 0.35rem 0.5rem !important;
-        transition: all 0.15s ease !important;
+        transition: background-color 150ms ease, border-color 150ms ease, color 150ms ease, box-shadow 150ms ease, transform 120ms cubic-bezier(0.23, 1, 0.32, 1) !important;
     }
 
     div[data-testid="stPopoverBody"] div[class*="st-key-btn_del_pop"] button:hover,
@@ -2861,7 +2875,7 @@ def apply_styles():
         font-weight: 600 !important;
         padding: 0.35rem 0.5rem !important;
         box-shadow: 0 2px 4px rgba(15, 154, 155, 0.2) !important;
-        transition: all 0.15s ease !important;
+        transition: background-color 150ms ease, border-color 150ms ease, color 150ms ease, box-shadow 150ms ease, transform 120ms cubic-bezier(0.23, 1, 0.32, 1) !important;
     }
 
     div[data-testid="stPopoverBody"] div[class*="st-key-btn_save_pop"] button:hover,

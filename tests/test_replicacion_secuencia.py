@@ -284,6 +284,30 @@ class TestReplicacionSecuencia(unittest.TestCase):
             cod_c = f.read()
         self.assertIn('st.session_state.column_sorts.get(sat_date, "asc")', cod_c)
 
+    def test_09_drag_drop_puente_y_optimizacion_renderizado(self):
+        """Verifica disparo atómico Enter en Drag & Drop, re-vinculación DOM y estilos sin saltos de borde."""
+        with open(os.path.join(PROJECT_DIR, "componentes", "buscador.py"), "r", encoding="utf-8") as f:
+            cod_b = f.read()
+        self.assertIn("st-key-pop_turno_", cod_b)
+        self.assertIn("__dd_reset__", cod_b)
+        self.assertIn("dragChildrenBound", cod_b)
+        self.assertIn("bridgeStyled", cod_b)
+        self.assertIn("key: 'Enter'", cod_b)
+
+        with open(os.path.join(PROJECT_DIR, "componentes", "cuadricula_turnos.py"), "r", encoding="utf-8") as f:
+            cod_c = f.read()
+        self.assertIn("dd_dialog_seq", cod_c)
+
+        with open(os.path.join(PROJECT_DIR, "componentes", "dialogos.py"), "r", encoding="utf-8") as f:
+            cod_d = f.read()
+        self.assertIn("dd_action_{dd_seq}", cod_d)
+        self.assertIn("grid-template-columns:repeat(3", cod_d)
+
+        with open(os.path.join(PROJECT_DIR, "estilos", "styles.py"), "r", encoding="utf-8") as f:
+            cod_s = f.read()
+        self.assertIn("outline: 2px dashed #0f9a9b", cod_s)
+        self.assertNotIn(".saturday-col-blocked-sequence *", cod_s)
+
 
 if __name__ == "__main__":
     unittest.main()
