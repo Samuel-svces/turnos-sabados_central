@@ -319,13 +319,16 @@ class TestReplicacionSecuencia(unittest.TestCase):
             self.assertNotIn(emoji, cod_d, f"El emoji {emoji} debe reemplazarse por un icono minimalista")
 
     def test_11_popover_sin_sobrescribir_transform_de_posicion(self):
-        """Asegura que el popover de Conexión Operativa conserve el translate inline de posicionamiento."""
+        """Asegura que stPopoverBody no tenga animación propia para conservar su translate inline."""
         with open(os.path.join(PROJECT_DIR, "estilos", "styles.py"), "r", encoding="utf-8") as f:
             cod_s = f.read()
         self.assertIn("@keyframes popoverContentEnter", cod_s)
-        idx = cod_s.index("@keyframes popoverEnterSmooth")
-        snippet = cod_s[idx:idx + 180]
-        self.assertNotIn("transform:", snippet)
+        self.assertIn("_CSS_MTIME", cod_s)
+        self.assertIn("animation: none !important;", cod_s)
+        self.assertNotIn("@keyframes popoverEnterSmooth", cod_s)
+        with open(os.path.join(PROJECT_DIR, "app.py"), "r", encoding="utf-8") as f:
+            cod_a = f.read()
+        self.assertIn("importlib.reload(styles)", cod_a)
 
 
 if __name__ == "__main__":

@@ -2,19 +2,26 @@
 
 # pyrefly: ignore [missing-import]
 import streamlit as st
+import os
 import textwrap
 
 _CSS_BUILT = None
+_CSS_MTIME = None
 
 
 def apply_styles():
     """
     Injects custom CSS to give the application a premium, modern look.
     """
-    global _CSS_BUILT
-    if _CSS_BUILT is not None:
+    global _CSS_BUILT, _CSS_MTIME
+    try:
+        cur_mtime = os.path.getmtime(__file__)
+    except OSError:
+        cur_mtime = None
+    if _CSS_BUILT is not None and _CSS_MTIME == cur_mtime:
         st.markdown(_CSS_BUILT, unsafe_allow_html=True)
         return
+    _CSS_MTIME = cur_mtime
     css_content = textwrap.dedent("""
     <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.11.3/font/bootstrap-icons.min.css">
     <style>
@@ -4115,15 +4122,6 @@ def apply_styles():
         }
     }
 
-    @keyframes popoverEnterSmooth {
-        from {
-            opacity: 0;
-        }
-        to {
-            opacity: 1;
-        }
-    }
-
     @keyframes popoverContentEnter {
         from {
             opacity: 0;
@@ -4152,9 +4150,9 @@ def apply_styles():
         will-change: transform, opacity;
     }
 
-    /* No animar transform en stPopoverBody para preservar el translate() inline de posicionamiento */
+    /* Bloquear cualquier animación en stPopoverBody para no pisar el translate() de FloatingUI */
     div[data-testid="stPopoverBody"] {
-        animation: popoverEnterSmooth 150ms ease-out both !important;
+        animation: none !important;
     }
 
     div[data-testid="stPopoverBody"] > div {
@@ -4177,7 +4175,6 @@ def apply_styles():
     @media (prefers-reduced-motion: reduce) {
         div[data-baseweb="modal"] div[role="dialog"],
         div[data-testid="stDialog"],
-        div[data-testid="stPopoverBody"],
         div[data-testid="stPopoverBody"] > div {
             animation: dialogFadeReduced 160ms ease-out both !important;
         }

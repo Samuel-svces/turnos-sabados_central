@@ -27,7 +27,14 @@ st.set_page_config(
 )
 
 # 2. Inyección de Estilos Centralizados (100% en estilos/styles.py)
+import importlib
 from estilos import styles
+try:
+    _styles_mtime = os.path.getmtime(styles.__file__)
+    if getattr(styles, "_CSS_MTIME", None) != _styles_mtime:
+        importlib.reload(styles)
+except Exception:
+    pass
 styles.apply_styles()
 
 # Marcador para inicializar el Topbar sin saltos de layout
