@@ -615,47 +615,13 @@ def show_add_dialog(sat_date, sheet, load_app_data_func):
                 already_assigned.add(dp.normalize_name_no_accents(raw_sup))
 
     allowed = get_allowed_doctors(target_date=sat_date)
-    search_key = f"search_doc_add_{sat_date}"
-    search_doc = str(st.session_state.get(search_key, "")).strip()
-
-    filtered_allowed = allowed
-    no_match_filter = False
-    if search_doc:
-        q_norm = dp.normalize_name_no_accents(search_doc)
-        q_compact = q_norm.replace(" ", "")
-
-        cedula_matches = set()
-        df_sup = st.session_state.get('super_df', pd.DataFrame())
-        if isinstance(df_sup, pd.DataFrame) and not df_sup.empty and 'CEDULA' in df_sup.columns:
-            name_col = 'Profesional' if 'Profesional' in df_sup.columns else 'NOMBRES Y APELLIDOS'
-            for raw_ced, raw_n in zip(df_sup['CEDULA'].tolist(), df_sup[name_col].tolist()):
-                if q_norm in str(raw_ced or ''):
-                    cedula_matches.add(dp.normalize_name_no_accents(raw_n))
-
-        matched = [
-            doc for doc in allowed
-            if q_norm in doc or q_compact in doc.replace(" ", "") or doc in cedula_matches
-        ]
-        if matched:
-            filtered_allowed = matched
-        else:
-            no_match_filter = True
-            filtered_allowed = allowed
 
     with st.container():
         st.markdown("### Asignar Médico Adicional")
         st.write(f"**Fecha:** {fecha_es}")
         st.markdown("---")
 
-        st.text_input(
-            "Buscar Médico (nombre o cédula):",
-            placeholder="Escriba para filtrar sin preocuparse por tildes ni espacios...",
-            key=search_key
-        )
-        if no_match_filter:
-            st.info("No se encontraron coincidencias con el filtro. Mostrando lista completa.")
-
-        new_doc = st.selectbox("Seleccione Médico Supernumerario:", filtered_allowed)
+        new_doc = st.selectbox("Seleccione Médico Supernumerario:", allowed)
         new_doc_norm = dp.normalize_name_no_accents(new_doc) if new_doc else ""
         obs = st.text_input("Observaciones (opcional):", placeholder="Ej: Pago de turno...")
         clasif = st.radio("Clasificación del Turno:", ["Secuencia Normal", "Compensación / Pago de turno"], horizontal=True)

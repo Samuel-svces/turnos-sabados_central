@@ -302,6 +302,8 @@ class TestReplicacionSecuencia(unittest.TestCase):
             cod_d = f.read()
         self.assertIn("dd_action_{dd_seq}", cod_d)
         self.assertIn("grid-template-columns:repeat(3", cod_d)
+        self.assertNotIn("Buscar Médico (nombre o cédula):", cod_d)
+        self.assertNotIn("search_doc_add_", cod_d)
 
         with open(os.path.join(PROJECT_DIR, "estilos", "styles.py"), "r", encoding="utf-8") as f:
             cod_s = f.read()
