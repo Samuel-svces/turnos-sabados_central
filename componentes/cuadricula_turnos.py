@@ -262,6 +262,33 @@ def _guardar_edicion_rapida(sat_date, name, nueva_clasif, nueva_obs, clasif_actu
     excel_path = st.session_state.excel_path
     mods_list = []
 
+    # 0. Validación anti-duplicados: un médico nunca puede quedar dos veces
+    # en el mismo sábado por un cambio de turno.
+    if nueva_clasif == "Cambio de turno" and swap_target_pop:
+        df_s = st.session_state.get('shifts_df', pd.DataFrame())
+        if not df_s.empty and 'Date' in df_s.columns and 'Supernumerary' in df_s.columns:
+            fechas_norm = df_s['Date'].apply(dp._normalize_to_date)
+            nombres_norm = df_s['Supernumerary'].astype(str).apply(dp.normalize_name_no_accents)
+            swap_date_norm = dp._normalize_to_date(swap_target_pop.get('date'))
+            nombre_llega = dp.normalize_name_no_accents(str(swap_target_pop.get('doctor', '')))
+            nombre_sale = dp.normalize_name_no_accents(str(name))
+            en_sabado_actual = set(nombres_norm[fechas_norm == sat_date].tolist())
+            en_sabado_swap = set(nombres_norm[fechas_norm == swap_date_norm].tolist()) if swap_date_norm else set()
+            if nombre_llega and nombre_llega in en_sabado_actual:
+                st.error(
+                    f"No se puede guardar: **{swap_target_pop.get('doctor')}** ya tiene turno el {sat_date.strftime('%d/%m/%Y')}. "
+                    "No se permiten nombres duplicados en un mismo sábado.",
+                    icon=":material/error:",
+                )
+                return
+            if nombre_sale in en_sabado_swap:
+                st.error(
+                    f"No se puede guardar: **{name}** ya tiene turno en el sábado de destino "
+                    f"({swap_date_norm.strftime('%d/%m/%Y') if swap_date_norm else ''}). No se permiten nombres duplicados.",
+                    icon=":material/error:",
+                )
+                return
+
     # 1. Si antes era cambio de turno y la clasificación cambió, restaurar contraparte
     df_s = st.session_state.shifts_df
     if "Cambio de turno con" in str(clasif_actual) and nueva_clasif != clasif_actual:
@@ -626,6 +653,28 @@ def renderizar_cuadricula(df_shifts: pd.DataFrame, df_super: pd.DataFrame, searc
 
     _init_estado_columnas()
 
+    # Aviso de consolidación automática de duplicados (validación global de nombres):
+    # load_data garantiza 1 solo turno por médico en cada sábado; aquí se informa con evidencia.
+    consolidados = list(getattr(dp.load_data, 'duplicados_consolidados', []) or [])
+    if consolidados and any(isinstance(c, dict) and c.get('doctor') for c in consolidados):
+        fechas_consolidadas = sorted({
+            c.get('fecha').strftime('%d/%m/%Y')
+            for c in consolidados
+            if c.get('fecha') and hasattr(c.get('fecha'), 'strftime')
+        })
+        nombres_consolidados = sorted({
+            dp.normalize_name_no_accents(str(c.get('doctor', ''))).strip()
+            for c in consolidados
+            if str(c.get('doctor', '')).strip()
+        })[:6]
+        detalle_nombres = ", ".join(nombres_consolidados) or "varios médicos"
+        st.info(
+            f"Se consolidaron **{len(consolidados)} turno(s) duplicado(s)** de "
+            f"{detalle_nombres} en: {', '.join(fechas_consolidadas) or '-'}. "
+            "Cada médico aparece una sola vez por sábado.",
+            icon=":material/merge_type:",
+        )
+
     today = datetime.date.today()
     days_to_sat = (5 - today.weekday()) % 7
     first_sat = today + datetime.timedelta(days=days_to_sat)
@@ -902,14 +951,37 @@ def renderizar_cuadricula(df_shifts: pd.DataFrame, df_super: pd.DataFrame, searc
                                             'row': int(row_to_del['Excel_Row']),
                                             'col': int(row_to_del['Excel_Col'])
                                         })
-                                        
+
+                                # Nombres ya presentes en el sábado destino como turnos
+                                # condicionales (Compensación/Cambio): nunca se vuelven a
+                                # clonar para evitar duplicar nombres.
+                                nombres_condicionales_destino = set()
+                                for _, row_cond in date_shifts_all.iterrows():
+                                    clasif_cond = str(row_cond.get('Classification', 'Secuencia Normal'))
+                                    if "Compensación" in clasif_cond or "Cambio" in clasif_cond:
+                                        nombres_condicionales_destino.add(
+                                            dp.normalize_name_no_accents(row_cond.get('Supernumerary', ''))
+                                        )
+
+                                # Programación del origen (hace 2 semanas) deduplicada por nombre
+                                # y sin los médicos que ya están en el destino como condicionales.
                                 shifts_to_add_list = []
+                                omitidos_por_ya_programados = []
+                                vistos_origen = set()
                                 for _, row_to_copy in prev_shifts.iterrows():
                                     clasif_orig = str(row_to_copy.get('Classification', 'Secuencia Normal'))
                                     if "Compensación" in clasif_orig or "Cambio" in clasif_orig:
                                         continue
+                                    nombre_orig = str(row_to_copy.get('Supernumerary', '')).strip()
+                                    nombre_norm = dp.normalize_name_no_accents(nombre_orig)
+                                    if not nombre_norm or nombre_norm in vistos_origen:
+                                        continue
+                                    vistos_origen.add(nombre_norm)
+                                    if nombre_norm in nombres_condicionales_destino:
+                                        omitidos_por_ya_programados.append(nombre_orig)
+                                        continue
                                     shifts_to_add_list.append({
-                                        'doctor': row_to_copy['Supernumerary'],
+                                        'doctor': nombre_orig,
                                         'observation': row_to_copy.get('Observation', ''),
                                         'classification': row_to_copy.get('Classification', 'Secuencia Normal')
                                     })
@@ -922,18 +994,33 @@ def renderizar_cuadricula(df_shifts: pd.DataFrame, df_super: pd.DataFrame, searc
                                     shifts_to_add_list=shifts_to_add_list
                                 )
 
-                                # Actualización optimista instantánea en memoria (evita recarga síncrona de SharePoint)
+                                # Actualización optimista instantánea en memoria sin duplicados:
+                                # el sábado destino queda como clon del origen conservando los
+                                # turnos condicionales y las filas comunes (mismos nombres).
                                 try:
                                     df_upd = st.session_state.shifts_df.copy() if not st.session_state.shifts_df.empty else pd.DataFrame()
+                                    nombres_normales_destino = set()
                                     if not df_upd.empty:
                                         date_check = sat_date if isinstance(sat_date, datetime.date) else pd.to_datetime(sat_date).date()
                                         df_dates = pd.to_datetime(df_upd['Date'], errors='coerce').dt.date
                                         mask_date = (df_dates == date_check)
-                                        # Conservar solo los turnos condicionales (Compensación/Cambio) del día destino
                                         cond_mask = df_upd['Classification'].astype(str).str.contains('Compensación|Cambio', na=False, regex=True)
-                                        df_upd = df_upd[~mask_date | cond_mask]
+                                        nombres_origen = {
+                                            dp.normalize_name_no_accents(str(item['doctor']))
+                                            for item in shifts_to_add_list
+                                        }
+                                        supers_norm = df_upd['Supernumerary'].astype(str).apply(dp.normalize_name_no_accents)
+                                        comunes_mask = mask_date & ~cond_mask & supers_norm.isin(nombres_origen)
+                                        # Conservar condicionales y comunes; eliminar el resto del día
+                                        df_upd = df_upd[~mask_date | cond_mask | comunes_mask]
+                                        nombres_normales_destino = set(
+                                            supers_norm[mask_date & ~cond_mask].tolist()
+                                        )
                                     new_rows = []
                                     for item in shifts_to_add_list:
+                                        nombre_item_norm = dp.normalize_name_no_accents(str(item['doctor']))
+                                        if nombre_item_norm in nombres_normales_destino:
+                                            continue  # ya quedó conservado como fila común
                                         new_rows.append({
                                             'Sheet': target_sheet,
                                             'Month_Header': dp.MONTH_NAMES_SP.get(sat_date.month, 'EXTRA'),
@@ -958,7 +1045,12 @@ def renderizar_cuadricula(df_shifts: pd.DataFrame, df_super: pd.DataFrame, searc
                                     print("Aviso actualizando memoria tras duplicar:", e_mem)
                                     cargar_datos_fn()
 
-                                st.success(f"Programación duplicada del {two_weeks_ago.day} de {dp.MONTH_NAMES_SP[two_weeks_ago.month]}")
+                                if omitidos_por_ya_programados:
+                                    st.info(
+                                        f"No se duplicaron médicos que ya están asignados a este sábado: {', '.join(omitidos_por_ya_programados)}.",
+                                        icon=":material/info:"
+                                    )
+                                st.success(f"Programación duplicada del {two_weeks_ago.day} de {dp.MONTH_NAMES_SP[two_weeks_ago.month]} sin nombres repetidos")
                                 st.rerun()
                             except Exception as e:
                                 st.error(f"Error al duplicar: {e}")

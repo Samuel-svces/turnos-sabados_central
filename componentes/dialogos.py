@@ -116,6 +116,37 @@ def save_changes_callback(excel_path, sheet, row, col, date_val, original_name, 
         elif isinstance(date_check, str):
             date_check = pd.to_datetime(date_check).date()
 
+        # Guard anti-duplicados (defensa en profundidad): nunca escribir un nombre
+        # que ya exista en el mismo sábado de destino del cambio.
+        df_s = st.session_state.get('shifts_df', pd.DataFrame())
+        if isinstance(df_s, pd.DataFrame) and not df_s.empty and 'Date' in df_s.columns and 'Supernumerary' in df_s.columns:
+            fechas_s = df_s['Date'].apply(dp._normalize_to_date)
+            nombres_s = df_s['Supernumerary'].astype(str).apply(dp.normalize_name_no_accents)
+            nuevo_guarda = str(new_name or '').strip().upper()
+            # new_name puede llevar sufijo "(Cambio de turno con X)"; normalizar el nombre base
+            nuevo_base = dp.normalize_name_no_accents(nuevo_guarda.split('(')[0].strip())
+            original_base = dp.normalize_name_no_accents(str(original_name or '').strip().upper())
+            if nuevo_base and nuevo_base != original_base:
+                ya_presente = ((fechas_s == date_check) & (nombres_s == nuevo_base)).any()
+                if ya_presente:
+                    st.session_state.last_error = (
+                        f"No se puede guardar: {new_name} ya tiene un turno el "
+                        f"{date_check.strftime('%d/%m/%Y')}. No se permiten nombres duplicados."
+                    )
+                    st.rerun()
+
+            # En un cambio de turno, validar también que el médico actual no esté ya
+            # en el sábado de destino del swap.
+            if classification == "Cambio de turno" and swap_target:
+                fecha_swap = dp._normalize_to_date(swap_target.get('date'))
+                nombres_en_swap = set(nombres_s[fechas_s == fecha_swap].tolist()) if fecha_swap else set()
+                if original_base in nombres_en_swap:
+                    st.session_state.last_error = (
+                        f"No se puede guardar: {original_name} ya tiene un turno en el sábado de destino "
+                        "del cambio. No se permiten nombres duplicados."
+                    )
+                    st.rerun()
+
         mods_list = []
 
         # 1. Limpiar contraparte anterior si esta asignación ya tenía un cambio registrado
@@ -554,6 +585,52 @@ def show_shift_dialog(action_details, load_app_data_func):
         else:
             st.info("No hay médicos en sábados futuros de la secuencia contraria disponibles para el cambio.")
             
+    # Validación anti-duplicados: un mismo nombre no puede quedar dos veces en un sábado.
+    # Aplica tanto al reemplazo directo de médico como al cambio de turno (swap).
+    df_s = st.session_state.get('shifts_df', pd.DataFrame())
+    fechas_s = df_s['Date'].apply(dp._normalize_to_date) if isinstance(df_s, pd.DataFrame) and not df_s.empty and 'Date' in df_s.columns else pd.Series(dtype=object)
+    nombres_s = df_s['Supernumerary'].astype(str).apply(dp.normalize_name_no_accents) if isinstance(df_s, pd.DataFrame) and not df_s.empty and 'Supernumerary' in df_s.columns else pd.Series(dtype=object)
+
+    fecha_actual = dp._normalize_to_date(action_details.get('date'))
+    actual_norm = dp.normalize_name_no_accents(str(action_details.get('doctor', '')))
+    nuevo_norm = dp.normalize_name_no_accents(str(new_doc or ''))
+
+    dup_reemplazo = False
+    mensaje_dup_reemplazo = ""
+    if not fechas_s.empty and not nombres_s.empty and fecha_actual:
+        nombres_en_sabado = set(nombres_s[fechas_s == fecha_actual].tolist())
+        if nuevo_norm and nuevo_norm != actual_norm and nuevo_norm in nombres_en_sabado:
+            dup_reemplazo = True
+            mensaje_dup_reemplazo = (
+                f"**{new_doc}** ya tiene un turno el {fecha_actual.strftime('%d/%m/%Y')}. "
+                "No se pueden duplicar nombres en un mismo sábado."
+            )
+
+    dup_swap = False
+    mensaje_dup_swap = ""
+    if new_clasif == "Cambio de turno" and swap_target:
+        fecha_swap = dp._normalize_to_date(swap_target.get('date'))
+        nombres_en_swap = set(nombres_s[fechas_s == fecha_swap].tolist()) if fecha_swap and not fechas_s.empty else set()
+        swap_norm = dp.normalize_name_no_accents(str(swap_target.get('doctor', '')))
+        if swap_norm and fecha_actual and swap_norm in set(nombres_s[fechas_s == fecha_actual].tolist()):
+            dup_swap = True
+            mensaje_dup_swap = (
+                f"**{swap_target.get('doctor')}** ya tiene un turno el {fecha_actual.strftime('%d/%m/%Y')}. "
+                "No se pueden duplicar nombres en un mismo sábado."
+            )
+        elif actual_norm in nombres_en_swap:
+            dup_swap = True
+            mensaje_dup_swap = (
+                f"**{action_details.get('doctor')}** ya tiene un turno el "
+                f"{fecha_swap.strftime('%d/%m/%Y') if fecha_swap else 'sábado destino'}. "
+                "No se pueden duplicar nombres en un mismo sábado."
+            )
+
+    if dup_reemplazo:
+        st.error(mensaje_dup_reemplazo, icon=":material/error:")
+    if dup_swap:
+        st.error(mensaje_dup_swap, icon=":material/error:")
+
     # Gestión del estado de la confirmación de eliminación
     current_target = f"{action_details['date']}_{action_details['doctor']}"
     if st.session_state.get('prev_delete_target') != current_target:
@@ -602,6 +679,7 @@ def show_shift_dialog(action_details, load_app_data_func):
                 use_container_width=True, 
                 type="primary", 
                 key="btn_save_changes_action",
+                disabled=(dup_reemplazo or dup_swap),
                 on_click=save_changes_callback,
                 icon=":material/save:",
                 args=(
@@ -958,7 +1036,23 @@ def show_drag_drop_action_dialog(payload, load_app_data_func):
     st.markdown("<div style='margin-top: 1rem;'></div>", unsafe_allow_html=True)
     c_btn1, c_btn2 = st.columns([1, 1])
 
-    btn_disabled = bool(misma_secuencia or ya_trabaja_destino or (accion_sel == "Cambio de turno" and not swap_peer))
+    # Validación anti-duplicados del cambio de turno: el médico de contraparte
+    # no puede quedar repetido en el sábado de origen del arrastre.
+    swap_conflicto = False
+    if accion_sel == "Cambio de turno" and swap_peer:
+        if isinstance(df_s, pd.DataFrame) and not df_s.empty and 'Date' in df_s.columns and 'Supernumerary' in df_s.columns:
+            fechas_dd = df_s['Date'].apply(dp._normalize_to_date)
+            nombres_dd = df_s['Supernumerary'].astype(str).apply(dp.normalize_name_no_accents)
+            nombres_source = set(nombres_dd[fechas_dd == source_date].tolist()) if source_date else set()
+            if dp.normalize_name_no_accents(swap_peer) in nombres_source:
+                swap_conflicto = True
+                st.error(
+                    f"No se puede realizar el cambio: **{swap_peer}** ya tiene un turno el {source_str}. "
+                    "No se pueden duplicar nombres en un mismo sábado.",
+                    icon=":material/error:",
+                )
+
+    btn_disabled = bool(misma_secuencia or ya_trabaja_destino or swap_conflicto or (accion_sel == "Cambio de turno" and not swap_peer))
     with c_btn1:
         if st.button("Confirmar", type="primary", use_container_width=True, key="btn_confirmar_drag_drop", disabled=btn_disabled):
             try:

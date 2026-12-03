@@ -1035,17 +1035,63 @@ def _get_base_shifts_df(excel_path):
     df_shifts['Classification'] = 'Secuencia Normal'
     return df_shifts, errors
 
+def deduplicar_turnos_sabado(df_shifts):
+    """
+    Consolida turnos duplicados en un mismo sábado: garantiza exactamente
+    un turno por médico en cada fecha (clave = fecha + nombre normalizado).
+    La última fila del DataFrame prevalece (la modificación más reciente aplicada).
+
+    Retorna (df_limpio, duplicados_removidos) donde duplicados_removidos es una
+    lista de dicts {'fecha': date, 'doctor': str} con los registros consolidados.
+    """
+    if df_shifts is None or getattr(df_shifts, 'empty', True):
+        return df_shifts, []
+
+    df = df_shifts.copy()
+
+    if 'Date' not in df.columns or 'Supernumerary' not in df.columns:
+        return df, []
+
+    def _clave_fecha(val):
+        d_norm = _normalize_to_date(val)
+        return d_norm.isoformat() if d_norm else ""
+
+    claves = []
+    for raw_d, raw_s in zip(df['Date'].tolist(), df['Supernumerary'].tolist()):
+        f_clave = _clave_fecha(raw_d)
+        n_clave = normalize_name_no_accents(raw_s)
+        claves.append(f"{f_clave}|{n_clave}" if f_clave and n_clave else "")
+
+    clave_series = pd.Series(claves, index=df.index)
+    # Solo consolidar filas válidas (fecha y médico presentes)
+    mascara_duplicada = clave_series.duplicated(keep='last') & (clave_series.str.len() > 0)
+
+    removidos = []
+    if mascara_duplicada.any():
+        for _, r_dup in df[mascara_duplicada].iterrows():
+            removidos.append({
+                'fecha': _normalize_to_date(r_dup.get('Date')),
+                'doctor': str(r_dup.get('Supernumerary', '')).strip(),
+            })
+        df = df[~mascara_duplicada].reset_index(drop=True)
+
+    return df, removidos
+
+
 def load_data(excel_path):
     """
     Lee los turnos del Excel maestro y aplica las modificaciones delta en memoria de forma optimizada.
     Utiliza indexación en memoria (O(1) lookups) para procesar miles de modificaciones en menos de 1 segundo.
+    Garantiza además un único turno por médico en cada sábado (sin duplicados de nombres).
     """
     df_shifts_base, errors_base = _get_base_shifts_df(excel_path)
     errors = list(errors_base)
 
     df_mods = load_modifications(excel_path)
     if df_mods.empty:
-        return df_shifts_base.copy(), errors
+        df_out, duplicados = deduplicar_turnos_sabado(df_shifts_base.copy())
+        load_data.duplicados_consolidados = duplicados
+        return df_out, errors
 
     records = df_shifts_base.to_dict('records')
 
@@ -1161,7 +1207,11 @@ def load_data(excel_path):
 
     final_records = [r for idx, r in enumerate(records) if idx not in deleted_indices]
     df_shifts = pd.DataFrame(final_records) if final_records else pd.DataFrame(columns=df_shifts_base.columns)
-    # No se eliminan duplicados ciegamente para permitir que la alerta visual de duplicados funcione correctamente
+    # Consolidación final obligatoria: exactamente 1 turno por médico en cada sábado.
+    # La última modificación aplicada prevalece y los duplicados quedan registrados
+    # en load_data.duplicados_consolidados para informar al usuario.
+    df_shifts, duplicados = deduplicar_turnos_sabado(df_shifts)
+    load_data.duplicados_consolidados = duplicados
 
     return df_shifts, errors
 
@@ -1172,6 +1222,7 @@ def _clear_data_caches():
         pass
 
 load_data.clear = _clear_data_caches
+load_data.duplicados_consolidados = []
 
 
 # ---------------------------------------------------------------------------
@@ -1512,70 +1563,118 @@ def add_shift_to_date(excel_path, sheet_name, target_date, supernumerary_name,
 
 def duplicate_schedule_batch(excel_path, target_sheet, target_date, shifts_to_delete_list, shifts_to_add_list):
     """
-    Duplica la programación emparejando ranuras de forma inteligente (smart-diff):
-    - Reemplaza en las ranuras existentes destino a los médicos del sábado origen (REEMPLAZAR).
-    - Si el sábado origen tiene más médicos, añade los adicionales (AGREGAR).
-    - Si el sábado origen tiene menos médicos, suprime las ranuras sobrantes (ELIMINAR).
-    Evita la creación masiva e innecesaria de cientos de registros duplicados en SharePoint.
+    Duplica la programación de un sábado origen sobre un sábado destino alineando ranuras
+    POR NOMBRE (clon inteligente sin duplicados):
+    - Deduplica las listas de origen y destino por nombre normalizado.
+    - Un médico del origen cuyo nombre ya existe en el destino se RESPETA: no se vuelve
+      a crear ni se reescribe (cero duplicados de nombres).
+    - Las ranuras normales del destino cuyo nombre no aparece en el origen se REEMPLAZAN
+      por los médicos nuevos del origen, en orden.
+    - Si el origen aporta más médicos que ranuras libres, los sobrantes se AGREGAN.
+    - Las ranuras normales del destino que quedan sobrando tras el reemplazo se ELIMINAN
+      (el sábado destino queda como clon exacto del origen en su secuencia normal).
+    Re-ejecutar esta operación con el mismo estado es idempotente (no crea registros extra).
     """
+    dest_items = list(shifts_to_delete_list or [])
+    src_items = list(shifts_to_add_list or [])
+
     mods_list = []
-    n_dest = len(shifts_to_delete_list)
-    n_src = len(shifts_to_add_list)
-    
-    # 1. Emparejar ranura a ranura existente
-    min_len = min(n_dest, n_src)
-    for i in range(min_len):
-        dest_item = shifts_to_delete_list[i]
-        src_item = shifts_to_add_list[i]
-        dest_doc = normalize_name_no_accents(dest_item['doctor'])
-        src_doc = normalize_name_no_accents(src_item['doctor'])
-        
-        # Solo registrar mutación si el médico realmente cambia
-        if dest_doc != src_doc:
+
+    # 1. Deduplicar el origen preservando el orden (un único registro por médico)
+    orden_src = []
+    seen_src = set()
+    for s_item in src_items:
+        norm_s = normalize_name_no_accents(s_item.get('doctor', ''))
+        if norm_s and norm_s not in seen_src:
+            seen_src.add(norm_s)
+            orden_src.append(s_item)
+
+    # 2. Nombres del origen clonado (para conservar las filas destino que coincidan)
+    nombres_origen = {
+        normalize_name_no_accents(s_item.get('doctor', ''))
+        for s_item in orden_src
+    }
+
+    # 3. Médicos del origen pendientes de ubicar en el destino
+    pendientes = list(orden_src)
+    seen_dest = set()
+
+    # 4. Recorrer las ranuras normales actuales del destino
+    for d_item in dest_items:
+        d_norm = normalize_name_no_accents(d_item.get('doctor', ''))
+        d_row = int(d_item.get('row', 0))
+        d_col = int(d_item.get('col', 0))
+        d_sheet = d_item.get('sheet', target_sheet)
+
+        # 4.a. Médico común (destino y origen comparten el nombre): conservarlo tal cual
+        if d_norm in nombres_origen and d_norm not in seen_dest:
+            seen_dest.add(d_norm)
+            # Consumir el pendiente homónimo para no reasignarlo a otra ranura
+            for i_p, p_item in enumerate(pendientes):
+                if normalize_name_no_accents(p_item.get('doctor', '')) == d_norm:
+                    pendientes.pop(i_p)
+                    break
+            continue
+
+        # 4.b. Defensa anti-duplicados: si el nombre del destino aparece repetido o ya
+        # fue asignado por el origen, eliminar la ranura redundante en lugar de duplicarla.
+        if d_norm in seen_dest:
             mods_list.append({
-                'sheet': dest_item.get('sheet', target_sheet),
+                'sheet': d_sheet,
                 'date': target_date,
-                'original_name': dest_doc,
-                'new_name': src_doc,
-                'row': int(dest_item.get('row', 0)),
-                'col': int(dest_item.get('col', 0)),
-                'type': 'REEMPLAZAR',
-                'observaciones': src_item.get('observation', ''),
-                'clasificacion': src_item.get('classification', 'Secuencia Normal')
-            })
-            
-    # 2. Si el origen tiene más médicos que el destino, agregar los adicionales
-    if n_src > n_dest:
-        for i in range(min_len, n_src):
-            src_item = shifts_to_add_list[i]
-            mods_list.append({
-                'sheet': target_sheet,
-                'date': target_date,
-                'original_name': '',
-                'new_name': normalize_name_no_accents(src_item['doctor']),
-                'row': 0,
-                'col': 0,
-                'type': 'AGREGAR',
-                'observaciones': src_item.get('observation', ''),
-                'clasificacion': src_item.get('classification', 'Secuencia Normal')
-            })
-            
-    # 3. Si el destino tenía más médicos que el origen, suprimir los sobrantes
-    elif n_dest > n_src:
-        for i in range(min_len, n_dest):
-            dest_item = shifts_to_delete_list[i]
-            mods_list.append({
-                'sheet': dest_item.get('sheet', target_sheet),
-                'date': target_date,
-                'original_name': normalize_name_no_accents(dest_item['doctor']),
+                'original_name': d_norm,
                 'new_name': '',
-                'row': int(dest_item.get('row', 0)),
-                'col': int(dest_item.get('col', 0)),
+                'row': d_row,
+                'col': d_col,
                 'type': 'ELIMINAR',
                 'observaciones': '',
                 'clasificacion': 'Secuencia Normal'
             })
-            
+            continue
+
+        seen_dest.add(d_norm)
+
+        # 4.c. Ranura libre: reemplazar por el siguiente pendiente del origen o eliminar
+        if pendientes:
+            next_src = pendientes.pop(0)
+            mods_list.append({
+                'sheet': d_sheet,
+                'date': target_date,
+                'original_name': d_norm,
+                'new_name': normalize_name_no_accents(next_src.get('doctor', '')),
+                'row': d_row,
+                'col': d_col,
+                'type': 'REEMPLAZAR',
+                'observaciones': next_src.get('observation', ''),
+                'clasificacion': next_src.get('classification', 'Secuencia Normal')
+            })
+        else:
+            mods_list.append({
+                'sheet': d_sheet,
+                'date': target_date,
+                'original_name': d_norm,
+                'new_name': '',
+                'row': d_row,
+                'col': d_col,
+                'type': 'ELIMINAR',
+                'observaciones': '',
+                'clasificacion': 'Secuencia Normal'
+            })
+
+    # 5. Médicos del origen que no cabían en ranuras existentes
+    for s_item in pendientes:
+        mods_list.append({
+            'sheet': target_sheet,
+            'date': target_date,
+            'original_name': '',
+            'new_name': normalize_name_no_accents(s_item.get('doctor', '')),
+            'row': 0,
+            'col': 0,
+            'type': 'AGREGAR',
+            'observaciones': s_item.get('observation', ''),
+            'clasificacion': s_item.get('classification', 'Secuencia Normal')
+        })
+
     if mods_list:
         save_modifications_batch(excel_path, mods_list)
     return True
