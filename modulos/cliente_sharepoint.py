@@ -259,13 +259,23 @@ def _file_url(file_key: str, action: str = "content") -> str:
 # API pública
 # ---------------------------------------------------------------------------
 
+_RESOLVED_URL_CACHE: dict[tuple[str, str], str] = {}
+
+def _ordered_file_urls(file_key: str, action: str) -> list[str]:
+    """Devuelve las URLs candidatas priorizando la última URL exitosa en caché."""
+    urls = _file_urls(file_key, action)
+    cached = _RESOLVED_URL_CACHE.get((file_key, action))
+    if cached and cached in urls:
+        return [cached] + [u for u in urls if u != cached]
+    return urls
+
 def download_excel(file_key: str) -> io.BytesIO:
     """
     Descarga el Excel indicado desde SharePoint/OneDrive.
     Devuelve un BytesIO listo para pasar a pd.read_excel() o openpyxl.load_workbook().
     """
     token = _get_access_token()
-    urls = _file_urls(file_key, "content")
+    urls = _ordered_file_urls(file_key, "content")
     session = _get_session()
     last_err = None
 
@@ -273,6 +283,7 @@ def download_excel(file_key: str) -> io.BytesIO:
         try:
             resp = session.get(url, headers={"Authorization": f"Bearer {token}"}, timeout=30)
             if resp.status_code == 200:
+                _RESOLVED_URL_CACHE[(file_key, "content")] = url
                 return io.BytesIO(resp.content)
             last_err = f"HTTP {resp.status_code} — {resp.text[:300]}"
         except Exception as e:
@@ -328,7 +339,7 @@ def upload_excel(file_key: str, buffer: io.BytesIO, max_retries: int = 3) -> Non
 def get_file_metadata(file_key: str) -> dict:
     """Obtiene los metadatos de un archivo en SharePoint/OneDrive."""
     token = _get_access_token()
-    urls = _file_urls(file_key, "item")
+    urls = _ordered_file_urls(file_key, "item")
     session = _get_session()
     last_err = None
 
@@ -336,6 +347,7 @@ def get_file_metadata(file_key: str) -> dict:
         try:
             resp = session.get(url, headers={"Authorization": f"Bearer {token}"}, timeout=15)
             if resp.status_code == 200:
+                _RESOLVED_URL_CACHE[(file_key, "item")] = url
                 return resp.json()
             last_err = f"HTTP {resp.status_code} — {resp.text[:300]}"
         except Exception as e:

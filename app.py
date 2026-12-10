@@ -114,12 +114,16 @@ if 'replacement_target' not in st.session_state:
 if 'last_action' not in st.session_state:
     st.session_state.last_action = None
 
-# 5. Cargar Logo Institucional en Base64
-logo_b64 = ""
+# 5. Cargar Logo Institucional en Base64 (cacheado para evitar lectura en cada rerun)
+@st.cache_data(show_spinner=False)
+def _load_logo_b64(path: str) -> str:
+    if os.path.exists(path):
+        with open(path, "rb") as f_img:
+            return base64.b64encode(f_img.read()).decode("utf-8")
+    return ""
+
 logo_path = os.path.join(os.path.dirname(__file__), "assets", "logo_union.png")
-if os.path.exists(logo_path):
-    with open(logo_path, "rb") as f_img:
-        logo_b64 = base64.b64encode(f_img.read()).decode("utf-8")
+logo_b64 = _load_logo_b64(logo_path)
 
 # 6. Renderizar Cabecera y Topbar
 renderizar_cabecera(logo_b64, cargar_datos_app)
