@@ -4187,6 +4187,49 @@ def apply_styles():
         }
     }
 
+    /* Evitar que un popover abierto se interponga sobre un diálogo modal */
+    body:has(div[data-testid="stDialog"]) div[data-baseweb="popover"],
+    body:has(div[data-baseweb="modal"]) div[data-baseweb="popover"] {
+        display: none !important;
+        pointer-events: none !important;
+    }
+
+    /* Skeleton grid para carga inicial de turnos */
+    .skeleton-grid-container {
+        display: grid;
+        grid-template-columns: repeat(4, minmax(0, 1fr));
+        gap: 1rem;
+        padding: 0.5rem 0 1.25rem 0;
+    }
+    .skeleton-col-card {
+        background: #ffffff;
+        border: 1px solid #ccebee;
+        border-radius: 14px;
+        padding: 1rem;
+        display: flex;
+        flex-direction: column;
+        gap: 0.65rem;
+    }
+    .skeleton-shimmer-line {
+        height: 34px;
+        border-radius: 10px;
+        background: linear-gradient(90deg, #F0FBFB 25%, #ccebee 50%, #F0FBFB 75%);
+        background-size: 200% 100%;
+        animation: skeletonShimmer 1.3s ease-in-out infinite;
+    }
+    .skeleton-shimmer-header {
+        height: 44px;
+        border-radius: 10px;
+        margin-bottom: 0.25rem;
+        background: linear-gradient(90deg, #e2f4f4 25%, #ccebee 50%, #e2f4f4 75%);
+        background-size: 200% 100%;
+        animation: skeletonShimmer 1.3s ease-in-out infinite;
+    }
+    @keyframes skeletonShimmer {
+        0% { background-position: 200% 0; }
+        100% { background-position: -200% 0; }
+    }
+
     </style>
     """)
     _CSS_BUILT = " ".join([line.strip() for line in css_content.split("\n") if line.strip()])

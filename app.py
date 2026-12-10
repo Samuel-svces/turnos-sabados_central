@@ -107,7 +107,19 @@ def cargar_datos_app(reload_personal=False):
 
 
 if 'data_loaded' not in st.session_state or not st.session_state.data_loaded:
+    _skeleton_ph = st.empty()
+    _col_skeleton = (
+        "<div class='skeleton-col-card'>"
+        "<div class='skeleton-shimmer-header'></div>"
+        + "".join(["<div class='skeleton-shimmer-line'></div>" for _ in range(7)])
+        + "</div>"
+    )
+    _skeleton_ph.markdown(
+        f"<div class='skeleton-grid-container'>{_col_skeleton * 4}</div>",
+        unsafe_allow_html=True,
+    )
     cargar_datos_app()
+    _skeleton_ph.empty()
 
 if 'replacement_target' not in st.session_state:
     st.session_state.replacement_target = None
