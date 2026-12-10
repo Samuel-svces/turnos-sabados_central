@@ -162,7 +162,22 @@ with st.container():
     termino_busqueda, filtro_activo = renderizar_buscador(cargar_datos_app)
 
     # 10. Cuadrícula de Turnos (Admin / Público)
-    renderizar_cuadricula(df_shifts, df_super, termino_busqueda, cargar_datos_app)
+    if st.session_state.pop("_admin_entering_skeleton", False):
+        _admin_skel_ph = st.empty()
+        _col_skeleton = (
+            "<div class='skeleton-col-card'>"
+            "<div class='skeleton-shimmer-header'></div>"
+            + "".join(["<div class='skeleton-shimmer-line'></div>" for _ in range(7)])
+            + "</div>"
+        )
+        _admin_skel_ph.markdown(
+            f"<div class='skeleton-grid-container'>{_col_skeleton * 4}</div>",
+            unsafe_allow_html=True,
+        )
+        renderizar_cuadricula(df_shifts, df_super, termino_busqueda, cargar_datos_app)
+        _admin_skel_ph.empty()
+    else:
+        renderizar_cuadricula(df_shifts, df_super, termino_busqueda, cargar_datos_app)
 
 # 11. Footer Institucional
 st.markdown("""

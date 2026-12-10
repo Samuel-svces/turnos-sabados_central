@@ -90,6 +90,7 @@ def renderizar_cabecera(logo_b64: str, cargar_datos_fn):
                     val = st.session_state.admin_pwd_popover
                     if val == admin_password:
                         st.session_state.is_admin = True
+                        st.session_state._admin_entering_skeleton = True
                         if 'saturday_offset' in st.session_state:
                             del st.session_state.saturday_offset
                         st.session_state.pwd_error = None
