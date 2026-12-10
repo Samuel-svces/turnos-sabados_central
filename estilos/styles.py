@@ -4188,19 +4188,15 @@ def apply_styles():
     }
 
     /* Evitar que un popover abierto se interponga sobre un diálogo modal */
-    :root:has(div[role="dialog"]) div[data-baseweb="popover"],
-    :root:has(div[role="dialog"]) div[data-testid="stPopoverBody"],
-    :root:has(div[data-testid="stDialog"]) div[data-baseweb="popover"],
-    :root:has(div[data-testid="stDialog"]) div[data-testid="stPopoverBody"],
-    body:has(div[data-baseweb="modal"]) div[data-baseweb="popover"],
+    :root:has([data-testid="stDialog"]) div[data-testid="stPopoverBody"],
+    body:has([data-testid="stDialog"]) div[data-testid="stPopoverBody"],
     body:has(div[data-baseweb="modal"]) div[data-testid="stPopoverBody"] {
         display: none !important;
         visibility: hidden !important;
         pointer-events: none !important;
     }
-    div[data-testid="stDialog"],
-    div[data-baseweb="modal"],
-    div[role="dialog"] {
+    [data-testid="stDialog"],
+    div[data-baseweb="modal"] {
         z-index: 999999 !important;
     }
 
