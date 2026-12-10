@@ -710,7 +710,10 @@ def renderizar_cuadricula(df_shifts: pd.DataFrame, df_super: pd.DataFrame, searc
     else:
         saturdays = all_visible_saturdays[:4]
         
+    st.session_state["visible_saturdays"] = saturdays
     month_shifts = df_shifts[df_shifts['Date'].isin(saturdays)] if not df_shifts.empty else pd.DataFrame()
+    month_shifts_by_date = dict(tuple(month_shifts.groupby('Date'))) if not month_shifts.empty else {}
+    shifts_by_date = dict(tuple(df_shifts.groupby('Date'))) if not df_shifts.empty else {}
     
     # Pre-cálculo de observaciones personales para acceso O(1) ultra rápido (optimización de renderizado)
     super_obs_dict = {}
@@ -826,7 +829,7 @@ def renderizar_cuadricula(df_shifts: pd.DataFrame, df_super: pd.DataFrame, searc
         cols = st.columns(len(saturdays))
         for idx, sat_date in enumerate(saturdays):
             with cols[idx]:
-                date_shifts_all = month_shifts[month_shifts['Date'] == sat_date] if not month_shifts.empty else pd.DataFrame()
+                date_shifts_all = month_shifts_by_date.get(sat_date, pd.DataFrame())
                 num_doctors_all = len(date_shifts_all)
                 doc_counts = date_shifts_all['Supernumerary'].value_counts() if not date_shifts_all.empty else pd.Series()
                 nombres_dia = _nombres_unicos(date_shifts_all)
@@ -908,7 +911,7 @@ def renderizar_cuadricula(df_shifts: pd.DataFrame, df_super: pd.DataFrame, searc
                     
                 # 2. Botón Duplicar (si existen turnos anteriores)
                 two_weeks_ago = sat_date - datetime.timedelta(weeks=2)
-                prev_shifts = df_shifts[df_shifts['Date'] == two_weeks_ago] if not df_shifts.empty else pd.DataFrame()
+                prev_shifts = shifts_by_date.get(two_weeks_ago, pd.DataFrame())
                 if not prev_shifts.empty:
                     st.markdown("<div class='dup-btn-wrapper'></div>", unsafe_allow_html=True)
                     label_dup = f"Duplicar del {two_weeks_ago.day} {dp.MONTH_NAMES_SP[two_weeks_ago.month]}"
@@ -1046,7 +1049,7 @@ def renderizar_cuadricula(df_shifts: pd.DataFrame, df_super: pd.DataFrame, searc
                     st.markdown("<div class='saturday-col-marker'></div>", unsafe_allow_html=True)
                     is_holiday = sat_date.month == 12 and sat_date.day in [24, 31]
                     
-                    date_shifts_all = month_shifts[month_shifts['Date'] == sat_date] if not month_shifts.empty else pd.DataFrame()
+                    date_shifts_all = month_shifts_by_date.get(sat_date, pd.DataFrame())
                     num_doctors_all = len(date_shifts_all)
                     
                     date_shifts = date_shifts_all.copy()

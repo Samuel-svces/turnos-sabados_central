@@ -68,8 +68,6 @@ def renderizar_cabecera(logo_b64: str, cargar_datos_fn):
                     dp._open_consolidado_personal.clear()
                     dp.load_supernumeraries.clear()
                     dp.load_modifications.clear()
-                    st.cache_data.clear()
-                    st.cache_resource.clear()
                     cargar_datos_fn(reload_personal=True)
                     st.success("Datos resincronizados directamente con SharePoint.", icon=":material/check_circle:")
                     st.rerun()

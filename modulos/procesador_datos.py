@@ -1834,6 +1834,11 @@ def planificar_replicacion_secuencia(
     removed_items = []
     if indices_to_drop:
         supers_norm = df_work['Supernumerary'].apply(normalize_name_no_accents)
+        indices_by_name = {}
+        for cp_idx, cp_norm in supers_norm.items():
+            if cp_idx not in indices_to_drop:
+                indices_by_name.setdefault(cp_norm, []).append(cp_idx)
+
         for idx in sorted(indices_to_drop):
             row_del = df_work.loc[idx]
             d_del = _normalize_to_date(row_del.get('Date'))
@@ -1844,11 +1849,9 @@ def planificar_replicacion_secuencia(
             # Si se elimina un intercambio activo, restaurar contraparte a Secuencia Normal
             if "Cambio de turno con " in clasif_del and 'Classification' in df_work.columns:
                 cp_name = normalize_name_no_accents(clasif_del.replace("Cambio de turno con ", ""))
-                for cp_idx in df_work.index:
-                    if cp_idx in indices_to_drop:
-                        continue
+                for cp_idx in indices_by_name.get(cp_name, ()):
                     cp_clasif = str(df_work.loc[cp_idx].get('Classification', ''))
-                    if supers_norm.loc[cp_idx] == cp_name and doc_clean in normalize_name_no_accents(cp_clasif):
+                    if doc_clean in normalize_name_no_accents(cp_clasif):
                         cp_row = df_work.loc[cp_idx]
                         cp_date = _normalize_to_date(cp_row.get('Date'))
                         mods_remove.append({

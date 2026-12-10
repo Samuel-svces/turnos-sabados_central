@@ -436,25 +436,37 @@ def add_sharepoint_list_items_batch(list_key: str = "modificaciones_sabados", it
     }
 
     import math
+    from concurrent.futures import ThreadPoolExecutor
     batch_size = 20
     num_batches = math.ceil(len(items) / batch_size)
-    session = _get_session()
 
-    for b_idx in range(num_batches):
+    def _send_add_batch(b_idx: int) -> None:
         batch_slice = items[b_idx * batch_size : (b_idx + 1) * batch_size]
-        requests_payload = []
-        for i_idx, it_fields in enumerate(batch_slice):
-            requests_payload.append({
+        requests_payload = [
+            {
                 "id": str(i_idx + 1),
                 "method": "POST",
                 "url": f"/sites/{SHAREPOINT_SITE_ID}/lists/{list_id}/items",
                 "headers": {"Content-Type": "application/json"},
-                "body": {"fields": it_fields}
-            })
-        batch_body = {"requests": requests_payload}
-        resp = session.post("https://graph.microsoft.com/v1.0/$batch", headers=headers, json=batch_body, timeout=30)
+                "body": {"fields": it_fields},
+            }
+            for i_idx, it_fields in enumerate(batch_slice)
+        ]
+        sess = _get_session() if num_batches == 1 else requests
+        resp = sess.post(
+            "https://graph.microsoft.com/v1.0/$batch",
+            headers=headers,
+            json={"requests": requests_payload},
+            timeout=30,
+        )
         if resp.status_code != 200:
             raise RuntimeError(f"Error en lote {b_idx + 1} de SharePoint List: HTTP {resp.status_code} — {resp.text[:300]}")
+
+    if num_batches == 1:
+        _send_add_batch(0)
+    else:
+        with ThreadPoolExecutor(max_workers=min(4, num_batches)) as pool:
+            list(pool.map(_send_add_batch, range(num_batches)))
 
     return True
 
@@ -491,28 +503,36 @@ def delete_sharepoint_list_items_batch(list_key: str = "modificaciones_sabados",
     }
 
     import math
+    from concurrent.futures import ThreadPoolExecutor
     batch_size = 20
     num_batches = math.ceil(len(item_ids) / batch_size)
-    deleted_total = 0
-    session = _get_session()
 
-    for b_idx in range(num_batches):
+    def _send_delete_batch(b_idx: int) -> int:
         batch_slice = item_ids[b_idx * batch_size : (b_idx + 1) * batch_size]
-        requests_payload = []
-        for i_idx, it_id in enumerate(batch_slice):
-            requests_payload.append({
+        requests_payload = [
+            {
                 "id": str(i_idx + 1),
                 "method": "DELETE",
-                "url": f"/sites/{SHAREPOINT_SITE_ID}/lists/{list_id}/items/{it_id}"
-            })
-        batch_body = {"requests": requests_payload}
-        resp = session.post("https://graph.microsoft.com/v1.0/$batch", headers=headers, json=batch_body, timeout=30)
-        if resp.status_code == 200:
-            for r in resp.json().get("responses", []):
-                if r.get("status") in (200, 204):
-                    deleted_total += 1
-        else:
+                "url": f"/sites/{SHAREPOINT_SITE_ID}/lists/{list_id}/items/{it_id}",
+            }
+            for i_idx, it_id in enumerate(batch_slice)
+        ]
+        sess = _get_session() if num_batches == 1 else requests
+        resp = sess.post(
+            "https://graph.microsoft.com/v1.0/$batch",
+            headers=headers,
+            json={"requests": requests_payload},
+            timeout=30,
+        )
+        if resp.status_code != 200:
             raise RuntimeError(f"Error en lote {b_idx + 1} de borrado: HTTP {resp.status_code} — {resp.text[:300]}")
+        return sum(1 for r in resp.json().get("responses", []) if r.get("status") in (200, 204))
+
+    if num_batches == 1:
+        deleted_total = _send_delete_batch(0)
+    else:
+        with ThreadPoolExecutor(max_workers=min(4, num_batches)) as pool:
+            deleted_total = sum(pool.map(_send_delete_batch, range(num_batches)))
 
     return deleted_total
 
