@@ -486,6 +486,35 @@ def _remover_turno_rapido(sat_date, name, clasif_actual, obs_actual, row_excel, 
     dialogos.ejecutar_remocion_turno(rem_info, scope=scope)
 
 
+def _abrir_edicion_rapida(sat_date, s_idx, name, shift_obs, clasif, row_excel, col_excel, sheet_excel):
+    """Abre el diálogo de edición rápida bajo demanda al hacer clic en una tarjeta de médico."""
+    st.session_state["modal_edicion_rapida"] = {
+        "sat_date": sat_date,
+        "s_idx": s_idx,
+        "name": name,
+        "shift_obs": shift_obs,
+        "clasif": clasif,
+        "row_excel": row_excel,
+        "col_excel": col_excel,
+        "sheet_excel": sheet_excel,
+    }
+
+
+@st.dialog("Editar Turno")
+def _show_edicion_rapida_dialog(edit_info: dict):
+    """Diálogo único bajo demanda para editar clasificación, observación o eliminar un turno."""
+    _render_panel_edicion_rapida(
+        sat_date=edit_info["sat_date"],
+        s_idx=edit_info["s_idx"],
+        name=edit_info["name"],
+        shift_obs=edit_info["shift_obs"],
+        clasif=edit_info["clasif"],
+        row_excel=edit_info["row_excel"],
+        col_excel=edit_info["col_excel"],
+        sheet_excel=edit_info["sheet_excel"],
+    )
+
+
 def _render_panel_edicion_rapida(sat_date, s_idx, name, shift_obs, clasif, row_excel, col_excel, sheet_excel):
     """Panel compacto adyacente (popover) para editar clasificación, observación y remover turno."""
     st.markdown(f"""
@@ -810,18 +839,19 @@ def renderizar_cuadricula(df_shifts: pd.DataFrame, df_super: pd.DataFrame, searc
                 print("Error deserializando drag drop payload directo:", e_json)
             st.session_state["bridge_drag_drop_payload"] = ""
 
-        # Invocación de diálogos modales en el contenedor raíz principal (evita StreamlitInvalidLayoutContextError)
+        # Invocación de diálogos modales (máximo uno por ciclo de ejecución)
         if st.session_state.get("active_drag_drop_payload"):
             payload = st.session_state.pop("active_drag_drop_payload")
             dialogos.show_drag_drop_action_dialog(payload, cargar_datos_fn)
-
-        if st.session_state.get("modal_add_action_details"):
+        elif st.session_state.get("modal_add_action_details"):
             add_info = st.session_state.pop("modal_add_action_details")
             dialogos.show_add_dialog(add_info['sat_date'], add_info['sheet'], cargar_datos_fn)
-
-        if st.session_state.get("modal_remover_turno"):
+        elif st.session_state.get("modal_remover_turno"):
             rem_info = st.session_state.pop("modal_remover_turno")
             dialogos.show_remover_turno_dialog(rem_info, cargar_datos_fn)
+        elif st.session_state.get("modal_edicion_rapida"):
+            edit_info = st.session_state.pop("modal_edicion_rapida")
+            _show_edicion_rapida_dialog(edit_info)
 
         # VISTA ADMINISTRADOR: Botones interactivos con diálogo de edición
         st.markdown("<div class='columns-card-marker'></div>", unsafe_allow_html=True)
@@ -883,17 +913,14 @@ def renderizar_cuadricula(df_shifts: pd.DataFrame, df_super: pd.DataFrame, searc
                     
                     st.markdown(f"<div class='doc-admin-card-wrap' data-doc='{name}' data-date='{sat_date}' data-row='{row_excel}' data-col='{col_excel}' data-sheet=\"{sheet_excel}\" data-clasif=\"{clasif}\"></div>", unsafe_allow_html=True)
                     pop_turn_key = f"pop_turno_{sat_date}_{s_idx}"
-                    with st.popover(display_name, use_container_width=True, key=pop_turn_key, help=help_text if help_text else None):
-                        _render_panel_edicion_rapida(
-                            sat_date=sat_date,
-                            s_idx=s_idx,
-                            name=name,
-                            shift_obs=shift_obs,
-                            clasif=clasif,
-                            row_excel=row_excel,
-                            col_excel=col_excel,
-                            sheet_excel=sheet_excel
-                        )
+                    st.button(
+                        display_name,
+                        use_container_width=True,
+                        key=pop_turn_key,
+                        help=help_text if help_text else None,
+                        on_click=_abrir_edicion_rapida,
+                        args=(sat_date, s_idx, name, shift_obs, clasif, row_excel, col_excel, sheet_excel),
+                    )
                     
                 st.markdown("<div style='margin-top: 0.8rem;'></div>", unsafe_allow_html=True)
                 

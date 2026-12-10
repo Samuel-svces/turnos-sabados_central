@@ -163,24 +163,31 @@ df_super = st.session_state.super_df
 if not st.session_state.is_admin:
     renderizar_aviso_informativo()
 
-# 8. Contenedor Principal
-with st.container():
+# 8. Contenedor Principal aislado con @st.fragment para evitar re-ejecutar cabecera y CSS completo en cada clic
+@st.fragment
+def _render_workspace_fragment():
     # 9. Buscador Centrado, Botón Deshacer y Filtros Dinámicos
-    termino_busqueda, filtro_activo = renderizar_buscador(cargar_datos_app)
+    termino_busqueda, _filtro_activo = renderizar_buscador(cargar_datos_app)
+    df_shifts_live = st.session_state.shifts_df
+    df_super_live = st.session_state.super_df
 
     # 10. Cuadrícula de Turnos (Admin / Público)
     if st.session_state.pop("_admin_entering_skeleton", False):
         _admin_skel_ph = st.empty()
         _vis_sats = st.session_state.get("visible_saturdays")
         _row_counts = None
-        if _vis_sats and not df_shifts.empty and 'Date' in df_shifts.columns:
-            _date_counts = df_shifts['Date'].value_counts().to_dict()
+        if _vis_sats and not df_shifts_live.empty and 'Date' in df_shifts_live.columns:
+            _date_counts = df_shifts_live['Date'].value_counts().to_dict()
             _row_counts = [int(_date_counts.get(s, 18)) for s in _vis_sats[:4]]
         _admin_skel_ph.markdown(_build_skeleton_grid_html(_row_counts), unsafe_allow_html=True)
-        renderizar_cuadricula(df_shifts, df_super, termino_busqueda, cargar_datos_app)
+        renderizar_cuadricula(df_shifts_live, df_super_live, termino_busqueda, cargar_datos_app)
         _admin_skel_ph.empty()
     else:
-        renderizar_cuadricula(df_shifts, df_super, termino_busqueda, cargar_datos_app)
+        renderizar_cuadricula(df_shifts_live, df_super_live, termino_busqueda, cargar_datos_app)
+
+
+with st.container():
+    _render_workspace_fragment()
 
 # 11. Footer Institucional
 st.markdown("""
