@@ -4200,33 +4200,43 @@ def apply_styles():
         z-index: 999999 !important;
     }
 
-    /* Skeleton grid para carga inicial de turnos */
+    /* Skeleton grid para carga inicial y entrada a modo administrador (mismo tamaño que las columnas reales) */
     .skeleton-grid-container {
         display: grid;
         grid-template-columns: repeat(4, minmax(0, 1fr));
-        gap: 1rem;
-        padding: 0.5rem 0 1.25rem 0;
+        gap: 1.25rem;
+        padding: 0;
+        width: 100%;
     }
     .skeleton-col-card {
-        background: #ffffff;
-        border: 1px solid #ccebee;
-        border-radius: 14px;
-        padding: 1rem;
+        background: #f8fafc;
+        border: 1px solid #e2e8f0;
+        border-radius: 12px;
+        padding: 0.8rem;
         display: flex;
         flex-direction: column;
-        gap: 0.65rem;
+        gap: 0.35rem;
+        box-sizing: border-box;
+    }
+    .skeleton-shimmer-header {
+        height: 44px;
+        border-radius: 8px;
+        margin-bottom: 0.4rem;
+        background: linear-gradient(90deg, #e2f4f4 25%, #ccebee 50%, #e2f4f4 75%);
+        background-size: 200% 100%;
+        animation: skeletonShimmer 1.3s ease-in-out infinite;
     }
     .skeleton-shimmer-line {
         height: 34px;
-        border-radius: 10px;
+        border-radius: 8px;
         background: linear-gradient(90deg, #F0FBFB 25%, #ccebee 50%, #F0FBFB 75%);
         background-size: 200% 100%;
         animation: skeletonShimmer 1.3s ease-in-out infinite;
     }
-    .skeleton-shimmer-header {
-        height: 44px;
-        border-radius: 10px;
-        margin-bottom: 0.25rem;
+    .skeleton-shimmer-btn {
+        height: 38px;
+        border-radius: 8px;
+        margin-top: 0.45rem;
         background: linear-gradient(90deg, #e2f4f4 25%, #ccebee 50%, #e2f4f4 75%);
         background-size: 200% 100%;
         animation: skeletonShimmer 1.3s ease-in-out infinite;

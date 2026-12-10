@@ -106,18 +106,25 @@ def cargar_datos_app(reload_personal=False):
         st.session_state.load_error = str(e)
 
 
+def _build_skeleton_grid_html(row_counts: list[int] | None = None) -> str:
+    """Construye la cuadrícula skeleton de 4 columnas con dimensiones equivalentes a las columnas reales."""
+    counts = row_counts if row_counts else [18, 18, 18, 18]
+    cols_html = []
+    for n_rows in counts:
+        rows_html = "".join(["<div class='skeleton-shimmer-line'></div>" for _ in range(max(6, n_rows))])
+        cols_html.append(
+            "<div class='skeleton-col-card'>"
+            "<div class='skeleton-shimmer-header'></div>"
+            f"{rows_html}"
+            "<div class='skeleton-shimmer-btn'></div>"
+            "</div>"
+        )
+    return f"<div class='skeleton-grid-container'>{''.join(cols_html)}</div>"
+
+
 if 'data_loaded' not in st.session_state or not st.session_state.data_loaded:
     _skeleton_ph = st.empty()
-    _col_skeleton = (
-        "<div class='skeleton-col-card'>"
-        "<div class='skeleton-shimmer-header'></div>"
-        + "".join(["<div class='skeleton-shimmer-line'></div>" for _ in range(7)])
-        + "</div>"
-    )
-    _skeleton_ph.markdown(
-        f"<div class='skeleton-grid-container'>{_col_skeleton * 4}</div>",
-        unsafe_allow_html=True,
-    )
+    _skeleton_ph.markdown(_build_skeleton_grid_html(), unsafe_allow_html=True)
     cargar_datos_app()
     _skeleton_ph.empty()
 
@@ -164,16 +171,12 @@ with st.container():
     # 10. Cuadrícula de Turnos (Admin / Público)
     if st.session_state.pop("_admin_entering_skeleton", False):
         _admin_skel_ph = st.empty()
-        _col_skeleton = (
-            "<div class='skeleton-col-card'>"
-            "<div class='skeleton-shimmer-header'></div>"
-            + "".join(["<div class='skeleton-shimmer-line'></div>" for _ in range(7)])
-            + "</div>"
-        )
-        _admin_skel_ph.markdown(
-            f"<div class='skeleton-grid-container'>{_col_skeleton * 4}</div>",
-            unsafe_allow_html=True,
-        )
+        _vis_sats = st.session_state.get("visible_saturdays")
+        _row_counts = None
+        if _vis_sats and not df_shifts.empty and 'Date' in df_shifts.columns:
+            _date_counts = df_shifts['Date'].value_counts().to_dict()
+            _row_counts = [int(_date_counts.get(s, 18)) for s in _vis_sats[:4]]
+        _admin_skel_ph.markdown(_build_skeleton_grid_html(_row_counts), unsafe_allow_html=True)
         renderizar_cuadricula(df_shifts, df_super, termino_busqueda, cargar_datos_app)
         _admin_skel_ph.empty()
     else:
