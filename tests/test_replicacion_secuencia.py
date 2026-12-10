@@ -330,6 +330,14 @@ class TestReplicacionSecuencia(unittest.TestCase):
             cod_a = f.read()
         self.assertIn("importlib.reload(styles)", cod_a)
 
+    def test_12_sin_aviso_duplicados_consolidados_en_cuadricula(self):
+        """Asegura que el aviso de duplicados consolidados no se muestre en vista normal ni en admin."""
+        with open(os.path.join(PROJECT_DIR, "componentes", "cuadricula_turnos.py"), "r", encoding="utf-8") as f:
+            cod_c = f.read()
+        self.assertNotIn("Se consolidaron", cod_c)
+        self.assertNotIn("Cada médico aparece una sola vez por sábado.", cod_c)
+        self.assertNotIn("merge_type", cod_c)
+
 
 if __name__ == "__main__":
     unittest.main()

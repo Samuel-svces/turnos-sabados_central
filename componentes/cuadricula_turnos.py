@@ -653,28 +653,6 @@ def renderizar_cuadricula(df_shifts: pd.DataFrame, df_super: pd.DataFrame, searc
 
     _init_estado_columnas()
 
-    # Aviso de consolidación automática de duplicados (validación global de nombres):
-    # load_data garantiza 1 solo turno por médico en cada sábado; aquí se informa con evidencia.
-    consolidados = list(getattr(dp.load_data, 'duplicados_consolidados', []) or [])
-    if consolidados and any(isinstance(c, dict) and c.get('doctor') for c in consolidados):
-        fechas_consolidadas = sorted({
-            c.get('fecha').strftime('%d/%m/%Y')
-            for c in consolidados
-            if c.get('fecha') and hasattr(c.get('fecha'), 'strftime')
-        })
-        nombres_consolidados = sorted({
-            dp.normalize_name_no_accents(str(c.get('doctor', ''))).strip()
-            for c in consolidados
-            if str(c.get('doctor', '')).strip()
-        })[:6]
-        detalle_nombres = ", ".join(nombres_consolidados) or "varios médicos"
-        st.info(
-            f"Se consolidaron **{len(consolidados)} turno(s) duplicado(s)** de "
-            f"{detalle_nombres} en: {', '.join(fechas_consolidadas) or '-'}. "
-            "Cada médico aparece una sola vez por sábado.",
-            icon=":material/merge_type:",
-        )
-
     today = datetime.date.today()
     days_to_sat = (5 - today.weekday()) % 7
     first_sat = today + datetime.timedelta(days=days_to_sat)
