@@ -503,6 +503,8 @@ def _abrir_edicion_rapida(sat_date, s_idx, name, shift_obs, clasif, row_excel, c
 @st.dialog("Editar Turno")
 def _show_edicion_rapida_dialog(edit_info: dict):
     """Diálogo único bajo demanda para editar clasificación, observación o eliminar un turno."""
+    if st.session_state.get("modal_remover_turno"):
+        st.rerun()
     _render_panel_edicion_rapida(
         sat_date=edit_info["sat_date"],
         s_idx=edit_info["s_idx"],
