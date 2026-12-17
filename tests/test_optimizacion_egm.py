@@ -301,6 +301,7 @@ class TestUiOptimizaciones(unittest.TestCase):
         with open(os.path.join(PROJECT_DIR, 'app.py'), 'r', encoding='utf-8') as f:
             cod_a = f.read()
         self.assertIn('inyectar_scripts_globales()', cod_a)
+        self.assertIn('_importar_con_recarga', cod_a)
 
         with open(os.path.join(PROJECT_DIR, 'componentes', 'cuadricula_turnos.py'), 'r', encoding='utf-8') as f:
             cod_c = f.read()
@@ -308,6 +309,23 @@ class TestUiOptimizaciones(unittest.TestCase):
         self.assertNotIn('sweetalert2', cod_c.lower())
         self.assertNotIn('isocalendar()[1] % 2', cod_c)
         self.assertIn('_inline_remover_turno', cod_c)
+
+    def test_08_recarga_modulos_en_caliente_streamlit_cloud(self):
+        import importlib
+        import types
+        from componentes import buscador as real_buscador
+
+        stale_mod = types.ModuleType('componentes.buscador')
+        stale_mod.__file__ = real_buscador.__file__
+        # Módulo viejo sin inyectar_scripts_globales ni _USV_MOD_MTIME
+        with patch.dict(sys.modules, {'componentes.buscador': stale_mod}):
+            was_loaded = 'componentes.buscador' in sys.modules
+            mod = importlib.import_module('componentes.buscador')
+            cur_mtime = os.path.getmtime(mod.__file__)
+            if was_loaded and getattr(mod, '_USV_MOD_MTIME', None) != cur_mtime:
+                mod = importlib.reload(mod)
+            mod._USV_MOD_MTIME = cur_mtime
+            self.assertTrue(callable(getattr(mod, 'inyectar_scripts_globales', None)))
 
 
 if __name__ == '__main__':

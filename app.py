@@ -40,13 +40,34 @@ styles.apply_styles()
 # Marcador para inicializar el Topbar sin saltos de layout
 st.markdown('<div class="app-topbar-marker"></div>', unsafe_allow_html=True)
 
-# 3. Servicios y Componentes Modulares
-from modulos import procesador_datos as dp
-from modulos import cliente_sharepoint as gc
-from componentes import cabecera, buscador, cuadricula_turnos
-from componentes.cabecera import renderizar_cabecera, renderizar_banner_titulo, renderizar_aviso_informativo
-from componentes.buscador import renderizar_buscador, inyectar_scripts_globales
-from componentes.cuadricula_turnos import renderizar_cuadricula
+# 3. Servicios y Componentes Modulares (con autorecarga por mtime ante hot-deploy de Streamlit Cloud)
+def _importar_con_recarga(mod_name: str):
+    was_loaded = mod_name in sys.modules
+    mod = importlib.import_module(mod_name)
+    try:
+        cur_mtime = os.path.getmtime(mod.__file__) if getattr(mod, "__file__", None) else None
+    except OSError:
+        cur_mtime = None
+    if was_loaded and cur_mtime is not None and getattr(mod, "_USV_MOD_MTIME", None) != cur_mtime:
+        mod = importlib.reload(mod)
+    if cur_mtime is not None:
+        mod._USV_MOD_MTIME = cur_mtime
+    return mod
+
+
+gc = _importar_con_recarga("modulos.cliente_sharepoint")
+dp = _importar_con_recarga("modulos.procesador_datos")
+buscador = _importar_con_recarga("componentes.buscador")
+dialogos = _importar_con_recarga("componentes.dialogos")
+cuadricula_turnos = _importar_con_recarga("componentes.cuadricula_turnos")
+cabecera = _importar_con_recarga("componentes.cabecera")
+
+renderizar_cabecera = cabecera.renderizar_cabecera
+renderizar_banner_titulo = cabecera.renderizar_banner_titulo
+renderizar_aviso_informativo = cabecera.renderizar_aviso_informativo
+renderizar_buscador = buscador.renderizar_buscador
+inyectar_scripts_globales = getattr(buscador, "inyectar_scripts_globales", None)
+renderizar_cuadricula = cuadricula_turnos.renderizar_cuadricula
 
 # 4. Inicialización de Estado de Sesión (Session State)
 if 'is_admin' not in st.session_state:
@@ -189,7 +210,8 @@ def _render_workspace_fragment():
 with st.container():
     _render_workspace_fragment()
 
-inyectar_scripts_globales()
+if callable(inyectar_scripts_globales):
+    inyectar_scripts_globales()
 
 # 11. Footer Institucional
 st.markdown("""
