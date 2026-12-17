@@ -419,16 +419,15 @@ def _guardar_edicion_rapida(sat_date, name, nueva_clasif, nueva_obs, clasif_actu
                     include_target=False,
                     remove_opposite_from_date=date_check,
                 )
-                mods_list.extend(mods_seq)
+                mods_list.extend(resumen_seq.get('compact_mods', mods_seq))
                 added_seq_items = resumen_seq.get('added_items', [])
                 removed_seq_items = resumen_seq.get('removed_items', [])
 
-        dp.save_modifications_batch(excel_path, mods_list)
         st.session_state.shifts_df = df_upd
-        dp.load_modifications.clear()
     except Exception as e_mem:
-        dp.save_modifications_batch(excel_path, mods_list)
         print("Aviso actualizando memoria tras guardar:", e_mem)
+
+    dp.enqueue_modifications_async(excel_path, mods_list)
 
     # 4. Guardar acción en session_state para Deshacer
     st.session_state.last_action = {
@@ -447,6 +446,7 @@ def _guardar_edicion_rapida(sat_date, name, nueva_clasif, nueva_obs, clasif_actu
         'added_items': added_seq_items,
         'deleted_items': removed_seq_items,
     }
+    st.session_state["_pending_toast_msg"] = f"Turno de {name} actualizado."
 
     st.rerun()
 
@@ -460,8 +460,8 @@ def _abrir_modal_agregar(sat_date, sheet_name):
 
 
 def _abrir_modal_remover(sat_date, name, clasif, shift_obs, row_excel, col_excel, sheet_excel):
-    """Callback pre-ejecución para abrir Eliminar Turno en una sola pasada sin doble rerun."""
-    st.session_state["modal_remover_turno"] = {
+    """Callback en un paso para mostrar confirmación de eliminación inline sin cerrar ni reabrir modales."""
+    st.session_state["_inline_remover_turno"] = {
         'sat_date': sat_date,
         'name': name,
         'clasif_actual': clasif,
@@ -470,6 +470,10 @@ def _abrir_modal_remover(sat_date, name, clasif, shift_obs, row_excel, col_excel
         'col_excel': col_excel,
         'sheet_excel': sheet_excel
     }
+
+
+def _cancelar_remover_inline():
+    st.session_state.pop("_inline_remover_turno", None)
 
 
 def _remover_turno_rapido(sat_date, name, clasif_actual, obs_actual, row_excel, col_excel, sheet_excel, scope="SOLO_ESTE"):
@@ -488,6 +492,7 @@ def _remover_turno_rapido(sat_date, name, clasif_actual, obs_actual, row_excel, 
 
 def _abrir_edicion_rapida(sat_date, s_idx, name, shift_obs, clasif, row_excel, col_excel, sheet_excel):
     """Abre el diálogo de edición rápida bajo demanda al hacer clic en una tarjeta de médico."""
+    st.session_state.pop("_inline_remover_turno", None)
     st.session_state["modal_edicion_rapida"] = {
         "sat_date": sat_date,
         "s_idx": s_idx,
@@ -502,9 +507,37 @@ def _abrir_edicion_rapida(sat_date, s_idx, name, shift_obs, clasif, row_excel, c
 
 @st.dialog("Editar Turno")
 def _show_edicion_rapida_dialog(edit_info: dict):
-    """Diálogo único bajo demanda para editar clasificación, observación o eliminar un turno."""
-    if st.session_state.get("modal_remover_turno"):
-        st.rerun()
+    """Diálogo único bajo demanda para editar clasificación, observación o eliminar un turno sin doble rerun."""
+    inline_rem = st.session_state.get("_inline_remover_turno")
+    if inline_rem:
+        name_rem = inline_rem.get("name", "Médico")
+        sat_rem = inline_rem.get("sat_date")
+        fecha_fmt = sat_rem.strftime("%d/%m/%Y") if hasattr(sat_rem, "strftime") else str(sat_rem)
+        st.markdown(f"""
+        <div style="margin-bottom: 0.7rem; padding-bottom: 0.5rem; border-bottom: 1px solid #e2e8f0;">
+            <div style="font-family: 'Outfit', sans-serif; font-size: 1rem; font-weight: 700; color: #17243D;">Eliminar turno</div>
+            <div style="font-size: 0.88rem; color: #475569; margin-top: 3px;"><strong>{name_rem}</strong> · {fecha_fmt}</div>
+        </div>
+        """, unsafe_allow_html=True)
+        alcance = st.radio(
+            "Alcance de eliminación:",
+            [
+                f"Solo este turno ({fecha_fmt})",
+                f"De aquí en adelante (desde {fecha_fmt})",
+            ],
+            index=0,
+            key="rad_inline_rem_alcance",
+        )
+        c_ok, c_back = st.columns(2)
+        with c_ok:
+            if st.button("Confirmar eliminación", key="btn_confirm_inline_del", type="primary", use_container_width=True, icon=":material/delete_forever:"):
+                scope = "SOLO_ESTE" if alcance.startswith("Solo este turno") else "DE_AQUI_EN_ADELANTE"
+                st.session_state.pop("_inline_remover_turno", None)
+                dialogos.ejecutar_remocion_turno(inline_rem, scope=scope)
+        with c_back:
+            st.button("Volver", key="btn_cancel_inline_del", use_container_width=True, on_click=_cancelar_remover_inline)
+        return
+
     _render_panel_edicion_rapida(
         sat_date=edit_info["sat_date"],
         s_idx=edit_info["s_idx"],
@@ -549,33 +582,35 @@ def _render_panel_edicion_rapida(sat_date, s_idx, name, shift_obs, clasif, row_e
     if nueva_clasif == "Cambio de turno":
         df_s = st.session_state.get('shifts_df', pd.DataFrame())
         today = datetime.date.today()
-        current_week_parity = sat_date.isocalendar()[1] % 2
-        future_opposite = df_s[
-            (df_s['Date'] > today) &
-            (df_s['Date'] != sat_date) &
-            (df_s['Date'].apply(lambda d: (d.isocalendar()[1]) % 2) != current_week_parity)
-        ] if not df_s.empty else pd.DataFrame()
-
-        if not future_opposite.empty:
-            future_opposite = future_opposite.sort_values(by='Date')
-            pop_docs_map = {}
-            pop_docs = []
-            for _, r_fo in future_opposite.iterrows():
-                dn = r_fo['Supernumerary']
-                dv = r_fo['Date']
+        sat_ref = dp._normalize_to_date(sat_date)
+        pop_docs_map = {}
+        pop_docs = []
+        if isinstance(df_s, pd.DataFrame) and not df_s.empty and sat_ref:
+            dates_l = df_s['Date'].tolist()
+            docs_l = df_s['Supernumerary'].tolist()
+            sheets_l = df_s['Sheet'].tolist()
+            rows_l = df_s['Excel_Row'].tolist()
+            cols_l = df_s['Excel_Col'].tolist()
+            opp_rows = []
+            for d_raw, dn, sh, er, ec in zip(dates_l, docs_l, sheets_l, rows_l, cols_l):
+                dv = dp._normalize_to_date(d_raw)
+                if dv and dv > today and dv != sat_ref and abs((dv - sat_ref).days) % 14 != 0:
+                    opp_rows.append((dv, dn, sh, int(er or 0), int(ec or 0)))
+            opp_rows.sort(key=lambda item: (item[0], str(item[1])))
+            for dv, dn, sh, er, ec in opp_rows:
                 lbl = f"{dn} ({dv.strftime('%d/%m/%Y')})"
                 if lbl not in pop_docs_map:
                     pop_docs.append(lbl)
                     pop_docs_map[lbl] = {
                         'doctor': dn,
                         'date': dv,
-                        'sheet': r_fo['Sheet'],
-                        'row': int(r_fo['Excel_Row']),
-                        'col': int(r_fo['Excel_Col'])
+                        'sheet': sh,
+                        'row': er,
+                        'col': ec,
                     }
-            if pop_docs:
-                sel_lbl = st.selectbox("Médico con quien cambia:", pop_docs, key=f"sel_swap_pop_{sat_date}_{s_idx}")
-                swap_target_pop = pop_docs_map.get(sel_lbl)
+        if pop_docs:
+            sel_lbl = st.selectbox("Médico con quien cambia:", pop_docs, key=f"sel_swap_pop_{sat_date}_{s_idx}")
+            swap_target_pop = pop_docs_map.get(sel_lbl)
         else:
             st.info("No hay médicos de secuencia contraria disponibles.")
 
@@ -619,68 +654,20 @@ def renderizar_cuadricula(df_shifts: pd.DataFrame, df_super: pd.DataFrame, searc
     """
     Renderiza la grilla de turnos de sábados completa según el modo de sesión (Admin o Público).
     """
-    # Alertas de confirmación inyectadas desde el nivel superior
+    # Notificaciones nativas instantáneas (sin iframes externos CDN)
     if st.session_state.get("show_delete_success_alert", False):
         deleted_doc = st.session_state.get("deleted_doc_name", "Médico")
-        st.components.v1.html(f"""
-        <script>
-            try {{
-                const runSuccessAlert = () => {{
-                    window.parent.Swal.fire({{
-                        title: "✅ Eliminado",
-                        text: "{deleted_doc} fue eliminado correctamente.",
-                        icon: "success",
-                        draggable: true,
-                        confirmButtonColor: '#1a73e8',
-                        timer: 1500,
-                        timerProgressBar: true
-                    }});
-                }};
-                if (!window.parent.Swal) {{
-                    const script = window.parent.document.createElement('script');
-                    script.src = 'https://cdn.jsdelivr.net/npm/sweetalert2@11';
-                    script.onload = runSuccessAlert;
-                    window.parent.document.head.appendChild(script);
-                }} else {{
-                    runSuccessAlert();
-                }}
-            }} catch (e) {{
-                console.error("SweetAlert2 delete success injection failed:", e);
-            }}
-        </script>
-        """, height=0)
+        st.toast(f"{deleted_doc} fue eliminado correctamente.", icon=":material/check_circle:")
         st.session_state["show_delete_success_alert"] = False
 
     if st.session_state.get("show_add_success_alert", False):
         added_doc = st.session_state.get("added_doc_name", "Médico")
-        st.components.v1.html(f"""
-        <script>
-            try {{
-                const runAddSuccessAlert = () => {{
-                    window.parent.Swal.fire({{
-                        title: "✅ Agregado",
-                        text: "{added_doc} fue agregado correctamente.",
-                        icon: "success",
-                        draggable: true,
-                        confirmButtonColor: '#1a73e8',
-                        timer: 3500,
-                        timerProgressBar: true
-                    }});
-                }};
-                if (!window.parent.Swal) {{
-                    const script = window.parent.document.createElement('script');
-                    script.src = 'https://cdn.jsdelivr.net/npm/sweetalert2@11';
-                    script.onload = runAddSuccessAlert;
-                    window.parent.document.head.appendChild(script);
-                }} else {{
-                    runAddSuccessAlert();
-                }}
-            }} catch (e) {{
-                console.error("SweetAlert2 add success injection failed:", e);
-            }}
-        </script>
-        """, height=0)
+        st.toast(f"{added_doc} fue agregado correctamente.", icon=":material/check_circle:")
         st.session_state["show_add_success_alert"] = False
+
+    pending_toast = st.session_state.pop("_pending_toast_msg", None)
+    if pending_toast:
+        st.toast(pending_toast, icon=":material/check_circle:")
 
     _init_estado_columnas()
 
@@ -728,7 +715,7 @@ def renderizar_cuadricula(df_shifts: pd.DataFrame, df_super: pd.DataFrame, searc
             has_prev = offset > 0
             if st.button("Sábados Anteriores", use_container_width=True, disabled=not has_prev, key="btn_admin_sats_anteriores"):
                 st.session_state.saturday_offset = max(0, offset - 4)
-                st.rerun()
+                st.rerun(scope="fragment")
         with col_nav_info:
             start_sat = offset + 1
             end_sat = min(len(all_visible_saturdays), offset + 4)
@@ -737,14 +724,19 @@ def renderizar_cuadricula(df_shifts: pd.DataFrame, df_super: pd.DataFrame, searc
             has_next = offset + 4 < len(all_visible_saturdays)
             if st.button("Siguientes Sábados", use_container_width=True, disabled=not has_next, key="btn_admin_sats_siguientes"):
                 st.session_state.saturday_offset = offset + 4
-                st.rerun()
+                st.rerun(scope="fragment")
     else:
         saturdays = all_visible_saturdays[:4]
         
     st.session_state["visible_saturdays"] = saturdays
     month_shifts = df_shifts[df_shifts['Date'].isin(saturdays)] if not df_shifts.empty else pd.DataFrame()
     month_shifts_by_date = dict(tuple(month_shifts.groupby('Date'))) if not month_shifts.empty else {}
-    shifts_by_date = dict(tuple(df_shifts.groupby('Date'))) if not df_shifts.empty else {}
+    shifts_by_date = {}
+    if st.session_state.is_admin and not df_shifts.empty:
+        prev_dates_needed = {s - datetime.timedelta(weeks=2) for s in saturdays}
+        prev_slice = df_shifts[df_shifts['Date'].isin(prev_dates_needed)]
+        if not prev_slice.empty:
+            shifts_by_date = dict(tuple(prev_slice.groupby('Date')))
     
     # Pre-cálculo de observaciones personales para acceso O(1) ultra rápido (optimización de renderizado)
     super_obs_dict = {}
@@ -752,10 +744,10 @@ def renderizar_cuadricula(df_shifts: pd.DataFrame, df_super: pd.DataFrame, searc
         col_n = 'NOMBRES Y APELLIDOS' if 'NOMBRES Y APELLIDOS' in df_super.columns else ('Profesional' if 'Profesional' in df_super.columns else None)
         col_o = 'OBSERVACIONES' if 'OBSERVACIONES' in df_super.columns else ('Observaciones' if 'Observaciones' in df_super.columns else None)
         if col_n and col_o:
-            super_obs_dict = dict(zip(
-                df_super[col_n].astype(str).str.strip().str.upper(),
-                df_super[col_o].fillna('').astype(str).str.strip()
-            ))
+            super_obs_dict = {
+                str(n).strip().upper(): ("" if pd.isna(o) else str(o).strip())
+                for n, o in zip(df_super[col_n].tolist(), df_super[col_o].tolist())
+            }
 
     if search_query:
         # 1. Buscar en TODOS los turnos (df_shifts)
@@ -773,13 +765,13 @@ def renderizar_cuadricula(df_shifts: pd.DataFrame, df_super: pd.DataFrame, searc
                     current_offset = st.session_state.get('saturday_offset', 0)
                     if target_idx < current_offset or target_idx >= current_offset + 4:
                         st.session_state.saturday_offset = (target_idx // 4) * 4
-                        st.rerun()
+                        st.rerun(scope="fragment")
         else:
             # En modo admin, si un término completo no existe en ninguna fecha, alertar y limpiar
             if st.session_state.is_admin and len(search_query) >= 3:
                 st.session_state["clear_search_flag"] = True
                 st.session_state["show_error_alert"] = True
-                st.rerun()
+                st.rerun(scope="fragment")
     
     if st.session_state.is_admin:
         # Callback para procesar Drag & Drop antes de instanciar widgets
@@ -950,39 +942,40 @@ def renderizar_cuadricula(df_shifts: pd.DataFrame, df_super: pd.DataFrame, searc
                                 target_sheet = date_shifts_all.iloc[0]['Sheet'] if not date_shifts_all.empty else f"SABADOS {sat_date.year}"
                                 
                                 shifts_to_delete_list = []
+                                nombres_condicionales_destino = set()
                                 if not date_shifts_all.empty:
-                                    for _, row_to_del in date_shifts_all.iterrows():
-                                        clasif_dest = str(row_to_del.get('Classification', 'Secuencia Normal'))
+                                    for d_sh, d_doc, d_row_x, d_col_x, d_cl in zip(
+                                        date_shifts_all['Sheet'].tolist(),
+                                        date_shifts_all['Supernumerary'].tolist(),
+                                        date_shifts_all['Excel_Row'].tolist(),
+                                        date_shifts_all['Excel_Col'].tolist(),
+                                        date_shifts_all['Classification'].tolist(),
+                                    ):
+                                        clasif_dest = str(d_cl or 'Secuencia Normal')
                                         if "Compensación" in clasif_dest or "Cambio" in clasif_dest:
+                                            nombres_condicionales_destino.add(dp.normalize_name_no_accents(d_doc))
                                             continue
                                         shifts_to_delete_list.append({
-                                            'sheet': row_to_del['Sheet'],
-                                            'doctor': row_to_del['Supernumerary'],
-                                            'row': int(row_to_del['Excel_Row']),
-                                            'col': int(row_to_del['Excel_Col'])
+                                            'sheet': d_sh,
+                                            'doctor': d_doc,
+                                            'row': int(d_row_x or 0),
+                                            'col': int(d_col_x or 0)
                                         })
-
-                                # Nombres ya presentes en el sábado destino como turnos
-                                # condicionales (Compensación/Cambio): nunca se vuelven a
-                                # clonar para evitar duplicar nombres.
-                                nombres_condicionales_destino = set()
-                                for _, row_cond in date_shifts_all.iterrows():
-                                    clasif_cond = str(row_cond.get('Classification', 'Secuencia Normal'))
-                                    if "Compensación" in clasif_cond or "Cambio" in clasif_cond:
-                                        nombres_condicionales_destino.add(
-                                            dp.normalize_name_no_accents(row_cond.get('Supernumerary', ''))
-                                        )
 
                                 # Programación del origen (hace 2 semanas) deduplicada por nombre
                                 # y sin los médicos que ya están en el destino como condicionales.
                                 shifts_to_add_list = []
                                 omitidos_por_ya_programados = []
                                 vistos_origen = set()
-                                for _, row_to_copy in prev_shifts.iterrows():
-                                    clasif_orig = str(row_to_copy.get('Classification', 'Secuencia Normal'))
+                                for o_doc, o_obs, o_cl in zip(
+                                    prev_shifts['Supernumerary'].tolist(),
+                                    prev_shifts['Observation'].tolist() if 'Observation' in prev_shifts.columns else [''] * len(prev_shifts),
+                                    prev_shifts['Classification'].tolist() if 'Classification' in prev_shifts.columns else ['Secuencia Normal'] * len(prev_shifts),
+                                ):
+                                    clasif_orig = str(o_cl or 'Secuencia Normal')
                                     if "Compensación" in clasif_orig or "Cambio" in clasif_orig:
                                         continue
-                                    nombre_orig = str(row_to_copy.get('Supernumerary', '')).strip()
+                                    nombre_orig = str(o_doc or '').strip()
                                     nombre_norm = dp.normalize_name_no_accents(nombre_orig)
                                     if not nombre_norm or nombre_norm in vistos_origen:
                                         continue
@@ -992,8 +985,8 @@ def renderizar_cuadricula(df_shifts: pd.DataFrame, df_super: pd.DataFrame, searc
                                         continue
                                     shifts_to_add_list.append({
                                         'doctor': nombre_orig,
-                                        'observation': row_to_copy.get('Observation', ''),
-                                        'classification': row_to_copy.get('Classification', 'Secuencia Normal')
+                                        'observation': '' if pd.isna(o_obs) else o_obs,
+                                        'classification': clasif_orig
                                     })
                                     
                                 dp.duplicate_schedule_batch(
@@ -1060,8 +1053,8 @@ def renderizar_cuadricula(df_shifts: pd.DataFrame, df_super: pd.DataFrame, searc
                                         f"No se duplicaron médicos que ya están asignados a este sábado: {', '.join(omitidos_por_ya_programados)}.",
                                         icon=":material/info:"
                                     )
-                                st.success(f"Programación duplicada del {two_weeks_ago.day} de {dp.MONTH_NAMES_SP[two_weeks_ago.month]} sin nombres repetidos")
-                                st.rerun()
+                                st.toast(f"Programación duplicada del {two_weeks_ago.day} de {dp.MONTH_NAMES_SP[two_weeks_ago.month]} sin nombres repetidos", icon=":material/check_circle:")
+                                st.rerun(scope="fragment")
                             except Exception as e:
                                 st.error(f"Error al duplicar: {e}")
                                 
@@ -1101,7 +1094,7 @@ def renderizar_cuadricula(df_shifts: pd.DataFrame, df_super: pd.DataFrame, searc
                     st.markdown("<div class='date-header-marker sat-header-pub-marker'></div>", unsafe_allow_html=True)
                     if st.button(texto_header, key=f"btn_ordenar_pub_{sat_date}", use_container_width=True):
                         st.session_state.column_sorts[sat_date] = "desc" if sort_type == "asc" else "asc"
-                        st.rerun()
+                        st.rerun(scope="fragment")
 
                     # Lista de médicos en modo usuario: A → Z por defecto, con alternancia Z → A
                     if sort_type == "asc":
@@ -1117,34 +1110,41 @@ def renderizar_cuadricula(df_shifts: pd.DataFrame, df_super: pd.DataFrame, searc
 
                     if search_query:
                         date_shifts_loop = date_shifts_loop[date_shifts_loop['Supernumerary'].str.upper().str.contains(search_query, na=False)]
-                    pub_records = date_shifts_loop.to_dict('records')
-                    for s_row in pub_records:
-                        name = str(s_row.get('Supernumerary', '')).strip()
-                        shift_obs = str(s_row.get('Observation', '')) if pd.notna(s_row.get('Observation')) else ''
-                        clasif = s_row.get('Classification', 'Secuencia Normal')
+                    pub_cards_html = []
+                    pub_docs = date_shifts_loop['Supernumerary'].tolist() if not date_shifts_loop.empty else []
+                    pub_obs = date_shifts_loop['Observation'].tolist() if 'Observation' in date_shifts_loop.columns and not date_shifts_loop.empty else [''] * len(pub_docs)
+                    pub_clas = date_shifts_loop['Classification'].tolist() if 'Classification' in date_shifts_loop.columns and not date_shifts_loop.empty else ['Secuencia Normal'] * len(pub_docs)
+                    for raw_name, raw_obs, raw_clas in zip(pub_docs, pub_obs, pub_clas):
+                        name = str(raw_name or '').strip()
+                        shift_obs = str(raw_obs) if pd.notna(raw_obs) else ''
+                        clasif = raw_clas or 'Secuencia Normal'
                         is_compensation = "Compensación" in str(clasif)
-                        
+
                         personal_obs = super_obs_dict.get(name.upper(), "")
-                                
+
                         has_obs = (clasif and clasif != "Secuencia Normal") or shift_obs or personal_obs
                         help_lines = []
                         if is_compensation: help_lines.append("⚠️ Turno de compensación")
                         if clasif and clasif != "Secuencia Normal": help_lines.append(f"ℹ️ {clasif}")
                         if shift_obs: help_lines.append(f"💬 {shift_obs}")
                         if personal_obs: help_lines.append(f"👤 {personal_obs}")
-                        
+
                         help_text = "<br>".join(help_lines).strip()
                         badge_classes = "doc-name-badge" + (" has-obs" if has_obs else "")
                         if search_query and search_query in name.upper():
                             badge_classes += " search-highlight"
-                            
+
                         obs_dot = "<span class='obs-dot'></span>" if has_obs else ""
                         tooltip_html = f"<div class='doc-obs-tooltip'>{help_text}</div>" if help_text else ""
-                        
+
                         display_name = name
                         if "Cambio" in str(clasif):
                             display_name += f" ({clasif})"
-                        
-                        st.markdown(f"<div class='doc-btn-wrap' data-doc='{name}'><div class='{badge_classes}'>{obs_dot}{display_name}</div>{tooltip_html}</div>", unsafe_allow_html=True)
+
+                        pub_cards_html.append(
+                            f"<div class='doc-btn-wrap' data-doc='{name}'><div class='{badge_classes}'>{obs_dot}{display_name}</div>{tooltip_html}</div>"
+                        )
+                    if pub_cards_html:
+                        st.markdown("".join(pub_cards_html), unsafe_allow_html=True)
                         
             st.markdown("</div>", unsafe_allow_html=True)

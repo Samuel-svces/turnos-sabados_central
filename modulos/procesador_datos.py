@@ -18,6 +18,10 @@ import re
 import datetime
 import os
 import io
+import itertools
+import queue
+import threading
+from collections import OrderedDict
 
 # ---------------------------------------------------------------------------
 # Importación condicional del cliente de Graph API
@@ -445,80 +449,13 @@ _COLS_SABADOS = ['ID', 'SHEET', 'DATE', 'ORIGINAL_NAME', 'NEW_NAME',
                  'ROW', 'COL', 'TYPE', 'OBSERVACIONES', 'CLASIFICACION', 'TIMESTAMP']
 _SHEET_SABADOS = 'MODIFICACIONES'
 _KEY_SABADOS   = 'modificaciones_sabados'
+_ALLOWED_MOD_TYPES = ('AGREGAR', 'REEMPLAZAR', 'ELIMINAR', 'AGREGAR_SEQ', 'ELIMINAR_SEQ')
 
 
-@st.cache_data(ttl=60, show_spinner=False)
-def load_modifications(excel_path=None):
-    """
-    Carga todas las modificaciones de turnos directamente desde la Lista de SharePoint 'MODIFICACIONES_SABADOS'.
-    Incluye todos los tipos de mutaciones: AGREGAR, REEMPLAZAR y ELIMINAR.
-    Ordena cronológicamente por 'Created' e 'ID' para que la última modificación prevalezca siempre.
-    """
-    if _use_sharepoint():
-        try:
-            items = gc.get_sharepoint_list_items(_KEY_SABADOS)
-            records = []
-            for it in items:
-                m_type = str(it.get('TYPE', '')).strip().upper()
-                if m_type not in ('AGREGAR', 'REEMPLAZAR', 'ELIMINAR'):
-                    continue
-
-                row_val = int(pd.to_numeric(it.get('ROW', 0), errors='coerce') or 0)
-                col_val = int(pd.to_numeric(it.get('COL', 0), errors='coerce') or 0)
-                
-                raw_date = it.get('FECHA')
-                parsed_date = None
-                if raw_date:
-                    try:
-                        parsed_date = pd.to_datetime(raw_date).date()
-                    except Exception:
-                        pass
-
-                item_id_raw = it.get('id', it.get('_item_id', 0))
-                item_id_num = int(pd.to_numeric(item_id_raw, errors='coerce') or 0)
-                created_raw = str(it.get('Created', it.get('Modified', '')))
-                
-                records.append({
-                    'ID': item_id_num,
-                    'SHEET': str(it.get('SHEET', 'SABADOS 2026')).strip(),
-                    'DATE': parsed_date,
-                    'ORIGINAL_NAME': str(it.get('ORIGINAL_NAME', '')).strip().upper(),
-                    'NEW_NAME': str(it.get('NEW_NAME', '')).strip().upper(),
-                    'ROW': row_val,
-                    'COL': col_val,
-                    'TYPE': m_type,
-                    'OBSERVACIONES': str(it.get('OBSERVACIONES', '')).strip(),
-                    'CLASIFICACION': str(it.get('CLASIFICACION', 'Secuencia Normal')).strip(),
-                    'TIMESTAMP': created_raw,
-                    'Created_dt': pd.to_datetime(created_raw, errors='coerce') if created_raw else pd.Timestamp.min,
-                    '_item_id': str(it.get('_item_id', ''))
-                })
-            
-            df = pd.DataFrame(records)
-            if not df.empty:
-                df['ID'] = df['ID'].fillna(0).astype(int)
-                df['ROW'] = df['ROW'].fillna(0).astype(int)
-                df['COL'] = df['COL'].fillna(0).astype(int)
-                # Ordenamiento cronológico determinista: primero por fecha de creación, luego por ID
-                df = df.sort_values(by=['Created_dt', 'ID']).reset_index(drop=True)
-                return df
-            return pd.DataFrame(columns=_COLS_SABADOS)
-        except Exception as e_sp:
-            print(f"Error consultando Lista de SharePoint: {e_sp}")
-
-    return pd.DataFrame(columns=_COLS_SABADOS)
-
-
-def save_modification(excel_path, mod_data):
-    """
-    Guarda una modificación (Cambio de Turno, Agregado o Eliminado) directamente
-    en la Lista de SharePoint 'MODIFICACIONES_SABADOS' de forma inmediata.
-    """
-    m_type = mod_data.get('type', '').strip().upper()
-    if m_type not in ('AGREGAR', 'REEMPLAZAR', 'ELIMINAR'):
-        return False
-
-    date_val = mod_data['date']
+def _mod_to_sharepoint_fields(mod_data: dict) -> dict:
+    """Convierte un diccionario de mutación interna al esquema de campos de la Lista SharePoint."""
+    m_type = str(mod_data.get('type', '')).strip().upper()
+    date_val = mod_data.get('date')
     d_iso = None
     if isinstance(date_val, (datetime.date, datetime.datetime)):
         d_iso = date_val.strftime('%Y-%m-%dT00:00:00Z')
@@ -529,22 +466,267 @@ def save_modification(excel_path, mod_data):
             pass
 
     doc_title = (mod_data.get('new_name') or mod_data.get('original_name') or 'TURNO').strip().upper()
-    
     fields = {
         'Title': doc_title,
-        'ORIGINAL_NAME': mod_data.get('original_name', '').strip().upper(),
-        'NEW_NAME': mod_data.get('new_name', '').strip().upper(),
+        'ORIGINAL_NAME': str(mod_data.get('original_name', '')).strip().upper(),
+        'NEW_NAME': str(mod_data.get('new_name', '')).strip().upper(),
         'TYPE': m_type,
         'SHEET': mod_data.get('sheet', 'SABADOS 2026'),
-        'CLASIFICACION': mod_data.get('clasificacion', 'Secuencia Normal').strip(),
+        'CLASIFICACION': str(mod_data.get('clasificacion', 'Secuencia Normal')).strip(),
         'OBSERVACIONES': str(mod_data.get('observaciones', '')).strip(),
-        'ROW': int(mod_data.get('row', 0)),
-        'COL': int(mod_data.get('col', 0)),
+        'ROW': int(mod_data.get('row', 0) or 0),
+        'COL': int(mod_data.get('col', 0) or 0),
     }
     if d_iso:
         fields['FECHA'] = d_iso
+    return fields
 
-    # Guardar directamente en la Lista de SharePoint Online
+
+def _fetch_modifications_sharepoint_rows():
+    items = gc.get_sharepoint_list_items(_KEY_SABADOS)
+    records = []
+    for it in items:
+        m_type = str(it.get('TYPE', '')).strip().upper()
+        if m_type not in _ALLOWED_MOD_TYPES:
+            continue
+
+        row_val = int(pd.to_numeric(it.get('ROW', 0), errors='coerce') or 0)
+        col_val = int(pd.to_numeric(it.get('COL', 0), errors='coerce') or 0)
+
+        raw_date = it.get('FECHA')
+        parsed_date = None
+        if raw_date:
+            try:
+                parsed_date = pd.to_datetime(raw_date).date()
+            except Exception:
+                pass
+
+        item_id_raw = it.get('id', it.get('_item_id', 0))
+        item_id_num = int(pd.to_numeric(item_id_raw, errors='coerce') or 0)
+        created_raw = str(it.get('Created', it.get('Modified', '')))
+
+        records.append({
+            'ID': item_id_num,
+            'SHEET': str(it.get('SHEET', 'SABADOS 2026')).strip(),
+            'DATE': parsed_date,
+            'ORIGINAL_NAME': str(it.get('ORIGINAL_NAME', '')).strip().upper(),
+            'NEW_NAME': str(it.get('NEW_NAME', '')).strip().upper(),
+            'ROW': row_val,
+            'COL': col_val,
+            'TYPE': m_type,
+            'OBSERVACIONES': str(it.get('OBSERVACIONES', '')).strip(),
+            'CLASIFICACION': str(it.get('CLASIFICACION', 'Secuencia Normal')).strip(),
+            'TIMESTAMP': created_raw,
+            'Created_dt': pd.to_datetime(created_raw, errors='coerce') if created_raw else pd.Timestamp.min,
+            '_item_id': str(it.get('_item_id', ''))
+        })
+
+    df = pd.DataFrame(records)
+    if not df.empty:
+        df['ID'] = df['ID'].fillna(0).astype(int)
+        df['ROW'] = df['ROW'].fillna(0).astype(int)
+        df['COL'] = df['COL'].fillna(0).astype(int)
+        df = df.sort_values(by=['Created_dt', 'ID']).reset_index(drop=True)
+        return df
+    return pd.DataFrame(columns=_COLS_SABADOS)
+
+
+_LAST_GOOD_MODS = None
+_LAST_MODS_ERROR = None
+
+
+@st.cache_data(ttl=60, show_spinner=False)
+def _load_modifications_sp_cached(excel_path=None):
+    # Deja propagar excepciones de red para que @st.cache_data nunca cachee un DataFrame vacío erróneo.
+    return _fetch_modifications_sharepoint_rows()
+
+
+def load_modifications(excel_path=None):
+    """
+    Carga todas las modificaciones de turnos desde SharePoint 'MODIFICACIONES_SABADOS'.
+    Soporta AGREGAR, REEMPLAZAR, ELIMINAR, AGREGAR_SEQ y ELIMINAR_SEQ.
+    Evita cachear un DataFrame vacío ante errores transitorios conservando la última lectura válida.
+    """
+    global _LAST_GOOD_MODS, _LAST_MODS_ERROR
+    if _use_sharepoint():
+        try:
+            df = _load_modifications_sp_cached(excel_path)
+            _LAST_GOOD_MODS = df.copy()
+            _LAST_MODS_ERROR = None
+            return df
+        except Exception as e_sp:
+            _LAST_MODS_ERROR = str(e_sp)
+            print(f"Error consultando Lista de SharePoint: {e_sp}")
+            if _LAST_GOOD_MODS is not None:
+                return _LAST_GOOD_MODS.copy()
+
+    return pd.DataFrame(columns=_COLS_SABADOS)
+
+
+load_modifications.clear = _load_modifications_sp_cached.clear
+
+
+class _SyncCoordinator:
+    """Cola FIFO en segundo plano para escrituras a SharePoint con overlay optimista."""
+
+    def __init__(self):
+        self._lock = threading.Lock()
+        self._queue = queue.Queue()
+        self._pending_ops = OrderedDict()
+        self._failed_ops = []
+        self._op_seq = itertools.count(1)
+        self._version = 0
+        self._in_flight = 0
+        self._last_error = None
+        self._worker = None
+
+    def _ensure_worker(self):
+        if self._worker is None or not self._worker.is_alive():
+            self._worker = threading.Thread(
+                target=self._worker_loop,
+                name="SharePointSyncWorker",
+                daemon=True,
+            )
+            self._worker.start()
+
+    def _worker_loop(self):
+        while True:
+            task = self._queue.get()
+            if task is None:
+                self._queue.task_done()
+                break
+            op_id, _excel_path, valid_mods, batch_fields = task
+            with self._lock:
+                self._in_flight += 1
+            try:
+                gc.add_sharepoint_list_items_batch(_KEY_SABADOS, batch_fields)
+                with self._lock:
+                    self._version += 1
+                    load_modifications.clear()
+                    self._pending_ops.pop(op_id, None)
+                    self._last_error = None
+            except Exception as exc:
+                print(f"Error en sincronización asíncrona SharePoint (op {op_id}): {exc}")
+                with self._lock:
+                    self._last_error = str(exc)
+                    self._failed_ops.append((op_id, _excel_path, valid_mods, batch_fields))
+            finally:
+                with self._lock:
+                    self._in_flight = max(0, self._in_flight - 1)
+                self._queue.task_done()
+
+    def enqueue(self, excel_path, valid_mods):
+        batch_fields = [_mod_to_sharepoint_fields(m) for m in valid_mods]
+        op_id = next(self._op_seq)
+        with self._lock:
+            self._pending_ops[op_id] = [dict(m) for m in valid_mods]
+            self._last_error = None
+            self._ensure_worker()
+            self._queue.put((op_id, excel_path, valid_mods, batch_fields))
+        return op_id
+
+    def snapshot_with_version(self):
+        with self._lock:
+            flat_mods = []
+            for mods in self._pending_ops.values():
+                flat_mods.extend(mods)
+            return self._version, flat_mods
+
+    def flush(self, timeout=15.0):
+        """Espera a que la cola FIFO termine y reintenta operaciones fallidas pendientes."""
+        deadline = datetime.datetime.now().timestamp() + max(0.1, float(timeout))
+        while datetime.datetime.now().timestamp() < deadline:
+            with self._lock:
+                q_empty = self._queue.empty()
+                in_flight = self._in_flight
+                has_failed = bool(self._failed_ops)
+            if q_empty and in_flight == 0:
+                if has_failed and _use_sharepoint():
+                    with self._lock:
+                        retry_list = list(self._failed_ops)
+                        self._failed_ops.clear()
+                    still_failed = []
+                    for op_id, x_path, v_mods, b_fields in retry_list:
+                        try:
+                            gc.add_sharepoint_list_items_batch(_KEY_SABADOS, b_fields)
+                            with self._lock:
+                                self._version += 1
+                                load_modifications.clear()
+                                self._pending_ops.pop(op_id, None)
+                                self._last_error = None
+                        except Exception as exc:
+                            with self._lock:
+                                self._last_error = str(exc)
+                            still_failed.append((op_id, x_path, v_mods, b_fields))
+                    if still_failed:
+                        with self._lock:
+                            self._failed_ops.extend(still_failed)
+                        return False
+                return True
+            import time
+            time.sleep(0.05)
+        return False
+
+    def status(self):
+        with self._lock:
+            return {
+                'pending_ops': len(self._pending_ops),
+                'in_flight': self._in_flight,
+                'failed_ops': len(self._failed_ops),
+                'last_error': self._last_error or _LAST_MODS_ERROR,
+            }
+
+
+_SYNC_COORDINATOR = _SyncCoordinator()
+
+
+@st.cache_resource(show_spinner=False)
+def _get_sync_coordinator():
+    return _SYNC_COORDINATOR
+
+
+def enqueue_modifications_async(excel_path, mods_list):
+    """
+    Encola mutaciones válidas para escritura FIFO en segundo plano en SharePoint sin bloquear la UI.
+    Las mutaciones quedan visibles de inmediato en load_data() mediante el overlay en memoria.
+    """
+    valid_mods = [
+        m for m in (mods_list or [])
+        if str(m.get('type', '')).strip().upper() in _ALLOWED_MOD_TYPES
+    ]
+    if not valid_mods:
+        return True
+
+    if _use_sharepoint():
+        _get_sync_coordinator().enqueue(excel_path, valid_mods)
+    else:
+        load_modifications.clear()
+    return True
+
+
+def flush_pending_sync(timeout=15.0) -> bool:
+    """Drena escrituras asíncronas pendientes antes de una recarga completa desde SharePoint."""
+    if not _use_sharepoint():
+        return True
+    return _get_sync_coordinator().flush(timeout=timeout)
+
+
+def get_sync_status() -> dict:
+    """Devuelve estado actual de la cola de sincronización asíncrona con SharePoint."""
+    return _get_sync_coordinator().status()
+
+
+def save_modification(excel_path, mod_data):
+    """
+    Guarda una modificación (Cambio de Turno, Agregado, Eliminado o regla compacta)
+    directamente en la Lista de SharePoint 'MODIFICACIONES_SABADOS'.
+    """
+    m_type = mod_data.get('type', '').strip().upper()
+    if m_type not in _ALLOWED_MOD_TYPES:
+        return False
+
+    fields = _mod_to_sharepoint_fields(mod_data)
+
     if _use_sharepoint():
         gc.add_sharepoint_list_item(_KEY_SABADOS, fields)
 
@@ -554,47 +736,19 @@ def save_modification(excel_path, mod_data):
 
 def save_modifications_batch(excel_path, mods_list):
     """
-    Guarda una lista de modificaciones en lote directamente en la Lista de SharePoint 'MODIFICACIONES_SABADOS'.
-    Soporta AGREGAR, REEMPLAZAR y ELIMINAR sin exclusiones artificiales.
+    Guarda una lista de modificaciones en lote directamente en SharePoint 'MODIFICACIONES_SABADOS'.
+    Soporta AGREGAR, REEMPLAZAR, ELIMINAR, AGREGAR_SEQ y ELIMINAR_SEQ.
     """
-    valid_mods = []
-    for m in mods_list:
-        m_t = m.get('type', '').strip().upper()
-        if m_t in ('AGREGAR', 'REEMPLAZAR', 'ELIMINAR'):
-            valid_mods.append(m)
+    valid_mods = [
+        m for m in mods_list
+        if m.get('type', '').strip().upper() in _ALLOWED_MOD_TYPES
+    ]
 
     if not valid_mods:
         return True
 
-    batch_fields = []
-    for m in valid_mods:
-        date_val = m['date']
-        d_iso = None
-        if isinstance(date_val, (datetime.date, datetime.datetime)):
-            d_iso = date_val.strftime('%Y-%m-%dT00:00:00Z')
-        elif date_val:
-            try:
-                d_iso = pd.to_datetime(date_val).strftime('%Y-%m-%dT00:00:00Z')
-            except Exception:
-                pass
+    batch_fields = [_mod_to_sharepoint_fields(m) for m in valid_mods]
 
-        doc_title = (m.get('new_name') or m.get('original_name') or 'TURNO').strip().upper()
-        f_item = {
-            'Title': doc_title,
-            'ORIGINAL_NAME': m.get('original_name', '').strip().upper(),
-            'NEW_NAME': m.get('new_name', '').strip().upper(),
-            'TYPE': m['type'].strip().upper(),
-            'SHEET': m.get('sheet', 'SABADOS 2026'),
-            'CLASIFICACION': m.get('clasificacion', 'Secuencia Normal').strip(),
-            'OBSERVACIONES': str(m.get('observaciones', '')).strip(),
-            'ROW': int(m.get('row', 0)),
-            'COL': int(m.get('col', 0)),
-        }
-        if d_iso:
-            f_item['FECHA'] = d_iso
-        batch_fields.append(f_item)
-
-    # Guardar directamente en la Lista de SharePoint Online en lotes de 20
     if _use_sharepoint():
         gc.add_sharepoint_list_items_batch(_KEY_SABADOS, batch_fields)
 
@@ -1081,25 +1235,31 @@ def deduplicar_turnos_sabado(df_shifts):
 def load_data(excel_path):
     """
     Lee los turnos del Excel maestro y aplica las modificaciones delta en memoria de forma optimizada.
-    Utiliza indexación en memoria (O(1) lookups) para procesar miles de modificaciones en menos de 1 segundo.
-    Garantiza además un único turno por médico en cada sábado (sin duplicados de nombres).
+    Utiliza indexación en memoria (O(1) lookups y por médico) para expandir reglas compactas
+    (AGREGAR_SEQ / ELIMINAR_SEQ) y mutaciones históricas en milisegundos, fusionando escrituras pendientes.
     """
     df_shifts_base, errors_base = _get_base_shifts_df(excel_path)
     errors = list(errors_base)
 
+    coord = _get_sync_coordinator()
+    v0, pending_mods = coord.snapshot_with_version()
     df_mods = load_modifications(excel_path)
-    if df_mods.empty:
+    v1, pending_mods_after = coord.snapshot_with_version()
+    if v1 != v0:
+        pending_mods = pending_mods_after
+        df_mods = load_modifications(excel_path)
+
+    if df_mods.empty and not pending_mods:
         df_out, duplicados = deduplicar_turnos_sabado(df_shifts_base.copy())
         load_data.duplicados_consolidados = duplicados
         return df_out, errors
 
     records = df_shifts_base.to_dict('records')
-
-    # Índices rápidos en memoria para O(1) matching:
-    # 1. Por (sheet, row, col) para turnos base
-    # 2. Por (date_norm, sup_norm) independiente del nombre de la hoja y normalizado sin tildes
+    rec_dates = []
     cell_map = {}
     key_map = {}
+    by_doc = {}
+    sheet_by_date = {}
 
     for idx, r in enumerate(records):
         s = str(r['Sheet']).strip()
@@ -1107,42 +1267,157 @@ def load_data(excel_path):
         col = int(r.get('Excel_Col', 0))
         if row > 0 and col > 0:
             cell_map[(s, row, col)] = idx
-        
-        d = r['Date']
-        d_norm = d if isinstance(d, datetime.date) and not isinstance(d, datetime.datetime) else (d.date() if isinstance(d, (datetime.datetime, pd.Timestamp)) else (pd.to_datetime(d).date() if pd.notna(d) else None))
+
+        d_norm = _normalize_to_date(r.get('Date'))
+        rec_dates.append(d_norm)
+        r['Date'] = d_norm
+        if d_norm and s and d_norm not in sheet_by_date:
+            sheet_by_date[d_norm] = s
+
         sup_norm = normalize_name_no_accents(r.get('Supernumerary', ''))
         if d_norm and sup_norm:
             key_map[(d_norm, sup_norm)] = idx
+            by_doc.setdefault(sup_norm, set()).add(idx)
 
     deleted_indices = set()
 
-    for _, mod in df_mods.iterrows():
-        m_type = str(mod['TYPE']).strip().upper()
-        sheet  = str(mod['SHEET']).strip()
-        m_date = mod['DATE']
-        orig   = str(mod.get('ORIGINAL_NAME', '')).strip().upper()
-        new    = str(mod.get('NEW_NAME', '')).strip().upper()
-        row    = int(mod.get('ROW', 0))
-        col    = int(mod.get('COL', 0))
-        obs    = str(mod.get('OBSERVACIONES', '')).strip()
-        clasif = str(mod.get('CLASIFICACION', 'Secuencia Normal')).strip()
+    def _append_record(d_norm, sheet_name, sup_name, sup_norm, obs_val, clasif_val):
+        m_month = d_norm.month if d_norm else 1
+        m_year = d_norm.year if d_norm else 2026
+        new_rec = {
+            'Sheet': sheet_name,
+            'Month_Header': MONTH_NAMES_SP.get(m_month, 'EXTRA'),
+            'Date': d_norm,
+            'Year': m_year,
+            'Month': m_month,
+            'Supernumerary': sup_name,
+            'Excel_Row': 0,
+            'Excel_Col': 0,
+            'Header_Row': 0,
+            'Observation': obs_val,
+            'Classification': clasif_val
+        }
+        new_idx = len(records)
+        records.append(new_rec)
+        rec_dates.append(d_norm)
+        if d_norm and sheet_name and d_norm not in sheet_by_date:
+            sheet_by_date[d_norm] = sheet_name
+        if d_norm and sup_norm:
+            key_map[(d_norm, sup_norm)] = new_idx
+            by_doc.setdefault(sup_norm, set()).add(new_idx)
 
-        m_date_norm = None
-        if pd.notna(m_date):
-            if isinstance(m_date, datetime.date) and not isinstance(m_date, datetime.datetime):
-                m_date_norm = m_date
-            elif isinstance(m_date, (datetime.datetime, pd.Timestamp)):
-                m_date_norm = m_date.date()
-            else:
-                try:
-                    m_date_norm = pd.to_datetime(m_date).date()
-                except Exception:
-                    pass
+    def _restore_swap_counterparts(del_indices, orig_norm_val, drop_set):
+        for idx_d in del_indices:
+            clasif_d = str(records[idx_d].get('Classification', '') or '')
+            if "Cambio de turno con " in clasif_d:
+                cp_name = normalize_name_no_accents(clasif_d.replace("Cambio de turno con ", ""))
+                for cp_idx in by_doc.get(cp_name, ()):
+                    if cp_idx in deleted_indices or cp_idx in drop_set:
+                        continue
+                    cp_clasif = str(records[cp_idx].get('Classification', '') or '')
+                    if orig_norm_val in normalize_name_no_accents(cp_clasif):
+                        records[cp_idx]['Classification'] = 'Secuencia Normal'
 
+    def _drop_indices(drop_list):
+        for idx_d in drop_list:
+            if idx_d in deleted_indices:
+                continue
+            deleted_indices.add(idx_d)
+            rec = records[idx_d]
+            rec_d = rec_dates[idx_d]
+            sup_del_norm = normalize_name_no_accents(rec.get('Supernumerary', ''))
+            if rec_d and sup_del_norm and key_map.get((rec_d, sup_del_norm)) == idx_d:
+                del key_map[(rec_d, sup_del_norm)]
+            if sup_del_norm and sup_del_norm in by_doc:
+                by_doc[sup_del_norm].discard(idx_d)
+
+    ops = []
+    if not df_mods.empty:
+        n_mods = len(df_mods)
+        ops.extend(zip(
+            df_mods['TYPE'].tolist(),
+            df_mods['SHEET'].tolist(),
+            df_mods['DATE'].tolist(),
+            df_mods['ORIGINAL_NAME'].tolist() if 'ORIGINAL_NAME' in df_mods.columns else [''] * n_mods,
+            df_mods['NEW_NAME'].tolist() if 'NEW_NAME' in df_mods.columns else [''] * n_mods,
+            df_mods['ROW'].tolist() if 'ROW' in df_mods.columns else [0] * n_mods,
+            df_mods['COL'].tolist() if 'COL' in df_mods.columns else [0] * n_mods,
+            df_mods['OBSERVACIONES'].tolist() if 'OBSERVACIONES' in df_mods.columns else [''] * n_mods,
+            df_mods['CLASIFICACION'].tolist() if 'CLASIFICACION' in df_mods.columns else ['Secuencia Normal'] * n_mods,
+        ))
+    for pm in pending_mods:
+        ops.append((
+            pm.get('type', ''),
+            pm.get('sheet', 'SABADOS 2026'),
+            pm.get('date'),
+            pm.get('original_name', ''),
+            pm.get('new_name', ''),
+            pm.get('row', 0),
+            pm.get('col', 0),
+            pm.get('observaciones', ''),
+            pm.get('clasificacion', 'Secuencia Normal'),
+        ))
+
+    for raw_type, raw_sheet, m_date, raw_orig, raw_new, raw_row, raw_col, raw_obs, raw_clasif in ops:
+        m_type = str(raw_type or '').strip().upper()
+        sheet  = str(raw_sheet or 'SABADOS 2026').strip()
+        orig   = str(raw_orig or '').strip().upper()
+        new    = str(raw_new or '').strip().upper()
+        row    = int(raw_row or 0)
+        col    = int(raw_col or 0)
+        obs    = str(raw_obs or '').strip()
+        clasif = str(raw_clasif or 'Secuencia Normal').strip()
+
+        m_date_norm = _normalize_to_date(m_date)
         orig_norm = normalize_name_no_accents(orig)
         new_norm  = normalize_name_no_accents(new)
 
-        # Buscar índice del turno a modificar o eliminar
+        if m_type == 'AGREGAR_SEQ':
+            if not m_date_norm or not new_norm:
+                continue
+            weeks_h = row if row > 0 else 52
+            include_base = (col != 0)
+            for fd in calcular_fechas_secuencia(m_date_norm, weeks_horizon=weeks_h, include_base=include_base):
+                ex_idx = key_map.get((fd, new_norm))
+                if ex_idx is not None and ex_idx not in deleted_indices:
+                    continue
+                fd_sheet = sheet if (fd == m_date_norm and sheet) else sheet_by_date.get(fd, f"SABADOS {fd.year}")
+                fd_obs = obs if fd == m_date_norm else ''
+                _append_record(fd, fd_sheet, new, new_norm, fd_obs, clasif)
+            continue
+
+        if m_type == 'ELIMINAR_SEQ':
+            if not m_date_norm or not orig_norm:
+                continue
+            to_drop = []
+            for idx_c in list(by_doc.get(orig_norm, ())):
+                if idx_c in deleted_indices:
+                    continue
+                d_row = rec_dates[idx_c]
+                if d_row is None or d_row < m_date_norm:
+                    continue
+                c_low = str(records[idx_c].get('Classification', 'Secuencia Normal') or '').lower()
+                if row == 0:
+                    if col != 0 and "compensaci" in c_low:
+                        continue
+                    to_drop.append(idx_c)
+                elif row == 1:
+                    if "compensaci" in c_low:
+                        continue
+                    if col != 0 and "cambio" in c_low:
+                        continue
+                    if abs((d_row - m_date_norm).days) % 14 == 0:
+                        to_drop.append(idx_c)
+                elif row == 2:
+                    if "compensaci" in c_low or "cambio" in c_low:
+                        continue
+                    if abs((d_row - m_date_norm).days) % 14 != 0:
+                        to_drop.append(idx_c)
+            if to_drop:
+                _restore_swap_counterparts(to_drop, orig_norm, set(to_drop))
+                _drop_indices(to_drop)
+            continue
+
         target_idx = None
         if row > 0 and col > 0 and (sheet, row, col) in cell_map:
             target_idx = cell_map[(sheet, row, col)]
@@ -1156,60 +1431,40 @@ def load_data(excel_path):
                 records[target_idx]['Supernumerary'] = new
                 records[target_idx]['Observation'] = obs
                 records[target_idx]['Classification'] = clasif
-                if m_date_norm:
-                    if old_sup_norm and (m_date_norm, old_sup_norm) in key_map:
-                        del key_map[(m_date_norm, old_sup_norm)]
+                d_key = m_date_norm or rec_dates[target_idx]
+                if d_key:
+                    if old_sup_norm and (d_key, old_sup_norm) in key_map:
+                        del key_map[(d_key, old_sup_norm)]
                     if new_norm:
-                        key_map[(m_date_norm, new_norm)] = target_idx
+                        key_map[(d_key, new_norm)] = target_idx
+                if old_sup_norm != new_norm:
+                    if old_sup_norm and old_sup_norm in by_doc:
+                        by_doc[old_sup_norm].discard(target_idx)
+                    if new_norm:
+                        by_doc.setdefault(new_norm, set()).add(target_idx)
 
         elif m_type == 'ELIMINAR':
-            # Eliminación explícita respetada: elimina tanto turnos base como turnos agregados
             if target_idx is not None:
-                deleted_indices.add(target_idx)
-                rec = records[target_idx]
-                sup_del_norm = normalize_name_no_accents(rec.get('Supernumerary', ''))
-                if m_date_norm and (m_date_norm, sup_del_norm) in key_map:
-                    del key_map[(m_date_norm, sup_del_norm)]
+                _drop_indices([target_idx])
 
         elif m_type == 'AGREGAR':
-            # Si ya existía uno agregado para esa fecha y médico, actualizarlo
             if (m_date_norm, new_norm) in key_map:
                 existing_idx = key_map[(m_date_norm, new_norm)]
                 if existing_idx not in deleted_indices:
                     records[existing_idx]['Observation'] = obs
                     records[existing_idx]['Classification'] = clasif
-                    continue
                 else:
                     deleted_indices.discard(existing_idx)
                     records[existing_idx]['Observation'] = obs
                     records[existing_idx]['Classification'] = clasif
-                    continue
+                    if new_norm:
+                        by_doc.setdefault(new_norm, set()).add(existing_idx)
+                continue
 
-            m_month = m_date_norm.month if m_date_norm else 1
-            m_year = m_date_norm.year if m_date_norm else 2026
-            new_rec = {
-                'Sheet': sheet,
-                'Month_Header': MONTH_NAMES_SP.get(m_month, 'EXTRA'),
-                'Date': m_date_norm,
-                'Year': m_year,
-                'Month': m_month,
-                'Supernumerary': new,
-                'Excel_Row': 0,
-                'Excel_Col': 0,
-                'Header_Row': 0,
-                'Observation': obs,
-                'Classification': clasif
-            }
-            new_idx = len(records)
-            records.append(new_rec)
-            if m_date_norm and new_norm:
-                key_map[(m_date_norm, new_norm)] = new_idx
+            _append_record(m_date_norm, sheet, new, new_norm, obs, clasif)
 
     final_records = [r for idx, r in enumerate(records) if idx not in deleted_indices]
     df_shifts = pd.DataFrame(final_records) if final_records else pd.DataFrame(columns=df_shifts_base.columns)
-    # Consolidación final obligatoria: exactamente 1 turno por médico en cada sábado.
-    # La última modificación aplicada prevalece y los duplicados quedan registrados
-    # en load_data.duplicados_consolidados para informar al usuario.
     df_shifts, duplicados = deduplicar_turnos_sabado(df_shifts)
     load_data.duplicados_consolidados = duplicados
 
@@ -1959,10 +2214,61 @@ def planificar_replicacion_secuencia(
     if new_rows:
         df_work = pd.concat([df_work, pd.DataFrame(new_rows)], ignore_index=True)
 
+    compact_mods = []
+    d_src_rem = _normalize_to_date(remove_source_sequence_date)
+    d_opp_rem = _normalize_to_date(remove_opposite_from_date)
+    if d_src_rem is not None and indices_to_drop:
+        min_src_from = min(d_src_rem, d_target)
+        d_earliest = d_src_rem
+        while (d_earliest - datetime.timedelta(weeks=2)) >= min_src_from:
+            d_earliest -= datetime.timedelta(weeks=2)
+        compact_mods.append({
+            'sheet': target_sheet or f"SABADOS {d_earliest.year}",
+            'date': d_earliest,
+            'original_name': doc_clean,
+            'new_name': '',
+            'row': 1,
+            'col': 0,
+            'type': 'ELIMINAR_SEQ',
+            'observaciones': '',
+            'clasificacion': 'Secuencia Normal',
+        })
+    elif d_opp_rem is not None and indices_to_drop:
+        same_parity_opp = abs((d_opp_rem - d_target).days) % 14 == 0
+        compact_mods.append({
+            'sheet': target_sheet or f"SABADOS {d_opp_rem.year}",
+            'date': d_opp_rem,
+            'original_name': doc_clean,
+            'new_name': '',
+            'row': 2 if same_parity_opp else 1,
+            'col': 0 if same_parity_opp else 1,
+            'type': 'ELIMINAR_SEQ',
+            'observaciones': '',
+            'clasificacion': 'Secuencia Normal',
+        })
+
+    if mods_add:
+        if len(mods_add) == 1:
+            compact_mods.append(mods_add[0])
+        else:
+            has_anchor = include_target and (d_target in added_dates)
+            compact_mods.append({
+                'sheet': target_sheet or sheet_by_date.get(d_target, f"SABADOS {d_target.year}"),
+                'date': d_target,
+                'original_name': '',
+                'new_name': doc_clean,
+                'row': int(weeks_horizon or 52),
+                'col': 1 if has_anchor else 0,
+                'type': 'AGREGAR_SEQ',
+                'observaciones': obs_clean if has_anchor else '',
+                'clasificacion': clasif_clean,
+            })
+
     return mods_remove + mods_add, df_work, {
         'added_dates': added_dates,
         'added_items': added_items,
         'removed_items': removed_items,
+        'compact_mods': compact_mods,
     }
 
 

@@ -45,7 +45,7 @@ from modulos import procesador_datos as dp
 from modulos import cliente_sharepoint as gc
 from componentes import cabecera, buscador, cuadricula_turnos
 from componentes.cabecera import renderizar_cabecera, renderizar_banner_titulo, renderizar_aviso_informativo
-from componentes.buscador import renderizar_buscador
+from componentes.buscador import renderizar_buscador, inyectar_scripts_globales
 from componentes.cuadricula_turnos import renderizar_cuadricula
 
 # 4. Inicialización de Estado de Sesión (Session State)
@@ -188,6 +188,8 @@ def _render_workspace_fragment():
 
 with st.container():
     _render_workspace_fragment()
+
+inyectar_scripts_globales()
 
 # 11. Footer Institucional
 st.markdown("""

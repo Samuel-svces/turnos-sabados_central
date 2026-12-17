@@ -8,11 +8,70 @@ un subrayado y resaltado dinámico en tiempo real letra por letra sin requerir E
 
 import streamlit as st
 import datetime
+import pandas as pd
 from modulos import procesador_datos as dp
 
 
+def _undo_remove_items_df(df: pd.DataFrame, items: list) -> pd.DataFrame:
+    if not isinstance(df, pd.DataFrame) or df.empty or not items:
+        return df
+    targets = {
+        (dp._normalize_to_date(it.get('date')), dp.normalize_name_no_accents(it.get('doc', '')))
+        for it in items
+        if isinstance(it, dict) and dp._normalize_to_date(it.get('date')) and it.get('doc')
+    }
+    if not targets:
+        return df
+    dates_l = [dp._normalize_to_date(d) for d in df['Date'].tolist()]
+    docs_l = [dp.normalize_name_no_accents(s) for s in df['Supernumerary'].tolist()]
+    keep_mask = [(d_v, s_v) not in targets for d_v, s_v in zip(dates_l, docs_l)]
+    return df[keep_mask].reset_index(drop=True)
+
+
+def _undo_add_items_df(df: pd.DataFrame, items: list) -> pd.DataFrame:
+    if not items:
+        return df
+    base_cols = [
+        'Sheet', 'Month_Header', 'Date', 'Year', 'Month', 'Supernumerary',
+        'Excel_Row', 'Excel_Col', 'Header_Row', 'Observation', 'Classification'
+    ]
+    df_cur = df.copy() if isinstance(df, pd.DataFrame) and not df.empty else pd.DataFrame(columns=base_cols)
+    existing = set()
+    if not df_cur.empty:
+        existing = {
+            (dp._normalize_to_date(d), dp.normalize_name_no_accents(s))
+            for d, s in zip(df_cur['Date'].tolist(), df_cur['Supernumerary'].tolist())
+        }
+    rows_add = []
+    for it in items:
+        if not isinstance(it, dict):
+            continue
+        d_val = dp._normalize_to_date(it.get('date'))
+        doc_val = str(it.get('doc', '')).strip().upper()
+        doc_n = dp.normalize_name_no_accents(doc_val)
+        if not d_val or not doc_n or (d_val, doc_n) in existing:
+            continue
+        existing.add((d_val, doc_n))
+        rows_add.append({
+            'Sheet': it.get('sheet') or f"SABADOS {d_val.year}",
+            'Month_Header': dp.MONTH_NAMES_SP.get(d_val.month, 'EXTRA'),
+            'Date': d_val,
+            'Year': d_val.year,
+            'Month': d_val.month,
+            'Supernumerary': doc_val,
+            'Excel_Row': 0,
+            'Excel_Col': 0,
+            'Header_Row': 0,
+            'Observation': str(it.get('obs', '') or '').strip(),
+            'Classification': str(it.get('clasificacion', 'Secuencia Normal') or 'Secuencia Normal').strip(),
+        })
+    if rows_add:
+        return pd.concat([df_cur, pd.DataFrame(rows_add)], ignore_index=True)
+    return df_cur
+
+
 def _ejecutar_deshacer(cargar_datos_fn=None):
-    """Revierte la última acción realizada por el administrador."""
+    """Revierte la última acción de forma optimista en memoria y sincroniza en segundo plano."""
     la = st.session_state.get('last_action')
     if not (isinstance(la, dict) and bool(la)):
         return
@@ -25,27 +84,52 @@ def _ejecutar_deshacer(cargar_datos_fn=None):
         obs = str(la.get('obs', ''))
         clasif = str(la.get('clasificacion', 'Secuencia Normal'))
 
+        df_cur = st.session_state.get('shifts_df')
+        has_live_df = isinstance(df_cur, pd.DataFrame)
+        df_upd = df_cur.copy() if has_live_df else None
+        msg_ok = "Acción revertida."
+
         if accion in ['ELIMINAR', 'ELIMINAR_SIMPLE']:
-            dp.add_shift_to_date(excel_p, hoja, fecha, medico, obs, clasif)
-            st.success("Acción revertida: Médico re-agregado.")
+            del_items = la.get('deleted_items') or [{'sheet': hoja, 'date': fecha, 'doc': medico, 'obs': obs, 'clasificacion': clasif}]
+            mods_undo = [{
+                'sheet': it.get('sheet', hoja),
+                'date': it.get('date', fecha),
+                'original_name': '',
+                'new_name': dp.normalize_name_no_accents(it.get('doc', medico)),
+                'row': 0,
+                'col': 0,
+                'type': 'AGREGAR',
+                'observaciones': str(it.get('obs', '') or ''),
+                'clasificacion': str(it.get('clasificacion', clasif) or 'Secuencia Normal'),
+            } for it in del_items if isinstance(it, dict)]
+            dp.enqueue_modifications_async(excel_p, mods_undo)
+            if has_live_df:
+                df_upd = _undo_add_items_df(df_upd, del_items)
+            msg_ok = "Acción revertida: Médico re-agregado."
+
         elif accion == 'ELIMINAR_LOTE':
-            shifts_to_restore = []
-            for item in la.get('deleted_items', []):
-                if isinstance(item, dict):
-                    shifts_to_restore.append({
-                        'sheet': item.get('sheet'),
-                        'date': item.get('date'),
-                        'doc': item.get('doc'),
-                        'obs': item.get('obs'),
-                        'clasificacion': item.get('clasificacion')
-                    })
-            dp.add_shifts_batch(excel_p, shifts_to_restore)
-            st.success(f"Acción revertida: {len(shifts_to_restore)} asignaciones de turnos restauradas.")
+            del_items = [it for it in la.get('deleted_items', []) if isinstance(it, dict)]
+            mods_undo = [{
+                'sheet': it.get('sheet', hoja),
+                'date': it.get('date'),
+                'original_name': '',
+                'new_name': dp.normalize_name_no_accents(it.get('doc', '')),
+                'row': 0,
+                'col': 0,
+                'type': 'AGREGAR',
+                'observaciones': str(it.get('obs', '') or ''),
+                'clasificacion': str(it.get('clasificacion', 'Secuencia Normal') or 'Secuencia Normal'),
+            } for it in del_items]
+            dp.enqueue_modifications_async(excel_p, mods_undo)
+            if has_live_df:
+                df_upd = _undo_add_items_df(df_upd, del_items)
+            msg_ok = f"Acción revertida: {len(del_items)} asignaciones de turnos restauradas."
+
         elif accion in ['AGREGAR', 'CAMBIO_SECUENCIA']:
             added_items = la.get('added_items', [])
             deleted_items = la.get('deleted_items', [])
+            mods_undo = []
             if added_items or deleted_items:
-                mods_undo = []
                 for item in added_items:
                     if isinstance(item, dict):
                         mods_undo.append({
@@ -65,44 +149,92 @@ def _ejecutar_deshacer(cargar_datos_fn=None):
                             'sheet': item.get('sheet', hoja),
                             'date': item.get('date'),
                             'original_name': '',
-                            'new_name': item.get('doc', medico),
+                            'new_name': dp.normalize_name_no_accents(item.get('doc', medico)),
                             'row': 0,
                             'col': 0,
                             'type': 'AGREGAR',
-                            'observaciones': item.get('obs', ''),
-                            'clasificacion': item.get('clasificacion', 'Secuencia Normal'),
+                            'observaciones': str(item.get('obs', '') or ''),
+                            'clasificacion': str(item.get('clasificacion', 'Secuencia Normal') or 'Secuencia Normal'),
                         })
-                if mods_undo:
-                    dp.save_modifications_batch(excel_p, mods_undo)
+                if has_live_df:
+                    df_upd = _undo_remove_items_df(df_upd, added_items)
+                    df_upd = _undo_add_items_df(df_upd, deleted_items)
                 msg_ok = (
                     "Acción revertida: Cambio de secuencia deshecho."
                     if accion == 'CAMBIO_SECUENCIA'
                     else f"Acción revertida: {len(added_items)} asignación(es) eliminada(s)."
                 )
-                st.success(msg_ok)
             else:
-                dp.delete_shift_cell(excel_p, hoja, 0, 0, fecha, "", medico, clasif)
-                st.success("Acción revertida: Médico eliminado del día.")
+                mods_undo.append({
+                    'sheet': hoja,
+                    'date': fecha,
+                    'original_name': dp.normalize_name_no_accents(medico),
+                    'new_name': '',
+                    'row': 0,
+                    'col': 0,
+                    'type': 'ELIMINAR',
+                    'observaciones': '',
+                    'clasificacion': clasif,
+                })
+                if has_live_df:
+                    df_upd = _undo_remove_items_df(df_upd, [{'date': fecha, 'doc': medico}])
+                msg_ok = "Acción revertida: Médico eliminado del día."
+            dp.enqueue_modifications_async(excel_p, mods_undo)
+
         elif accion == 'MOVE':
             nueva_fecha = la.get('new_date')
             fecha_anterior = la.get('old_date')
-            dp.delete_shift_cell(excel_p, hoja, 0, 0, nueva_fecha, "", medico, clasif)
-            dp.add_shift_to_date(excel_p, hoja, fecha_anterior, medico, obs, clasif)
-            st.success("Acción revertida: Movimiento cancelado.")
+            mods_undo = [
+                {
+                    'sheet': hoja,
+                    'date': nueva_fecha,
+                    'original_name': dp.normalize_name_no_accents(medico),
+                    'new_name': '',
+                    'row': 0,
+                    'col': 0,
+                    'type': 'ELIMINAR',
+                    'observaciones': '',
+                    'clasificacion': clasif,
+                },
+                {
+                    'sheet': hoja,
+                    'date': fecha_anterior,
+                    'original_name': '',
+                    'new_name': dp.normalize_name_no_accents(medico),
+                    'row': 0,
+                    'col': 0,
+                    'type': 'AGREGAR',
+                    'observaciones': obs,
+                    'clasificacion': clasif,
+                }
+            ]
+            dp.enqueue_modifications_async(excel_p, mods_undo)
+            if has_live_df:
+                df_upd = _undo_remove_items_df(df_upd, [{'date': nueva_fecha, 'doc': medico}])
+                df_upd = _undo_add_items_df(df_upd, [{'sheet': hoja, 'date': fecha_anterior, 'doc': medico, 'obs': obs, 'clasificacion': clasif}])
+            msg_ok = "Acción revertida: Movimiento cancelado."
+
         elif accion == 'REPLACE':
-            dp.update_shift_cell(
-                excel_path=excel_p,
-                sheet_name=hoja,
-                row_idx=int(la.get('row', 0)),
-                col_idx=int(la.get('col', 0)),
-                new_name=str(la.get('old_doc', '')),
-                date_val=fecha,
-                observation=str(la.get('old_obs', '')),
-                original_name=str(la.get('new_doc', '')),
-                clasificacion=str(la.get('old_clasif', 'Secuencia Normal'))
-            )
-            mods_undo_seq = []
-            for item in la.get('added_items', []):
+            row_r = int(la.get('row', 0) or 0)
+            col_r = int(la.get('col', 0) or 0)
+            old_doc = str(la.get('old_doc', ''))
+            new_doc = str(la.get('new_doc', ''))
+            old_obs = str(la.get('old_obs', ''))
+            old_clasif = str(la.get('old_clasif', 'Secuencia Normal'))
+            mods_undo_seq = [{
+                'sheet': hoja,
+                'date': fecha,
+                'original_name': dp.normalize_name_no_accents(new_doc),
+                'new_name': dp.normalize_name_no_accents(old_doc),
+                'row': row_r,
+                'col': col_r,
+                'type': 'REEMPLAZAR',
+                'observaciones': old_obs,
+                'clasificacion': old_clasif,
+            }]
+            added_seq = la.get('added_items', [])
+            deleted_seq = la.get('deleted_items', [])
+            for item in added_seq:
                 if isinstance(item, dict):
                     mods_undo_seq.append({
                         'sheet': item.get('sheet', hoja),
@@ -115,27 +247,45 @@ def _ejecutar_deshacer(cargar_datos_fn=None):
                         'observaciones': '',
                         'clasificacion': item.get('clasificacion', 'Secuencia Normal'),
                     })
-            for item in la.get('deleted_items', []):
+            for item in deleted_seq:
                 if isinstance(item, dict):
                     mods_undo_seq.append({
                         'sheet': item.get('sheet', hoja),
                         'date': item.get('date'),
                         'original_name': '',
-                        'new_name': item.get('doc', medico),
+                        'new_name': dp.normalize_name_no_accents(item.get('doc', medico)),
                         'row': 0,
                         'col': 0,
                         'type': 'AGREGAR',
-                        'observaciones': item.get('obs', ''),
-                        'clasificacion': item.get('clasificacion', 'Secuencia Normal'),
+                        'observaciones': str(item.get('obs', '') or ''),
+                        'clasificacion': str(item.get('clasificacion', 'Secuencia Normal') or 'Secuencia Normal'),
                     })
-            if mods_undo_seq:
-                dp.save_modifications_batch(excel_p, mods_undo_seq)
-            st.success("Acción revertida: Reemplazo / edición cancelado.")
+            dp.enqueue_modifications_async(excel_p, mods_undo_seq)
+            if has_live_df:
+                f_norm = dp._normalize_to_date(fecha)
+                new_doc_n = dp.normalize_name_no_accents(new_doc)
+                old_doc_u = old_doc.strip().upper()
+                for idx_u in df_upd.index:
+                    d_u = dp._normalize_to_date(df_upd.at[idx_u, 'Date'])
+                    s_u = dp.normalize_name_no_accents(df_upd.at[idx_u, 'Supernumerary'])
+                    match_cell = row_r > 0 and col_r > 0 and str(df_upd.at[idx_u, 'Sheet']) == hoja and int(df_upd.at[idx_u, 'Excel_Row'] or 0) == row_r and int(df_upd.at[idx_u, 'Excel_Col'] or 0) == col_r and d_u == f_norm
+                    if match_cell or (d_u == f_norm and s_u == new_doc_n):
+                        df_upd.at[idx_u, 'Supernumerary'] = old_doc_u
+                        df_upd.at[idx_u, 'Observation'] = old_obs
+                        df_upd.at[idx_u, 'Classification'] = old_clasif
+                        break
+                df_upd = _undo_remove_items_df(df_upd, added_seq)
+                df_upd = _undo_add_items_df(df_upd, deleted_seq)
+            msg_ok = "Acción revertida: Reemplazo / edición cancelado."
+
+        if has_live_df and df_upd is not None:
+            st.session_state.shifts_df = df_upd
+        elif callable(cargar_datos_fn):
+            cargar_datos_fn()
 
         st.session_state.last_action = None
-        if callable(cargar_datos_fn):
-            cargar_datos_fn()
-        st.rerun()
+        st.session_state["_pending_toast_msg"] = msg_ok
+        st.rerun(scope="fragment")
     except Exception as e:
         st.error(f"No se pudo deshacer: {e}")
 
@@ -185,7 +335,19 @@ def renderizar_buscador(cargar_datos_fn=None):
     # Estado para el filtro de clasificación (por defecto Todos)
     st.session_state["filter_class"] = "Todos"
 
-    # Inyección de script reactivo en tiempo real para filtrar y resaltar con cada pulsación de tecla
+    # Notificación nativa si no se encontró el nombre tras Enter
+    if st.session_state.get("show_error_alert", False):
+        st.toast("El nombre no existe, ingrese un nuevo nombre.", icon=":material/error:")
+        st.session_state["show_error_alert"] = False
+
+    return search_query, st.session_state["filter_class"]
+
+
+def inyectar_scripts_globales():
+    """
+    Inyecta una única vez (fuera de @st.fragment) los listeners globales de búsqueda reactiva,
+    Drag & Drop, filtros Excel y skeletons sin re-emitir JS pesado en cada rerun de fragmento.
+    """
     st.components.v1.html(r"""
     <script>
     const parentDoc = (window.parent && window.parent.document) ? window.parent.document : document;
@@ -1304,11 +1466,6 @@ def renderizar_buscador(cargar_datos_fn=None):
         vincularBuscadorReactivo();
         inicializarDragAndDrop();
     });
-    setTimeout(() => {
-        desactivarSkeletonCarga();
-        vincularBuscadorReactivo();
-        inicializarDragAndDrop();
-    }, 250);
 
     // Observer único en parentWin para evitar acumulación de listeners entre reruns
     const _parentWinObs = (window.parent && window.parent.document) ? window.parent : window;
@@ -1373,36 +1530,3 @@ def renderizar_buscador(cargar_datos_fn=None):
     }
     </script>
     """, height=0)
-
-    # Alerta de error si no se encuentra el nombre buscado tras presionar Enter
-    if st.session_state.get("show_error_alert", False):
-        alert_id = datetime.datetime.now().timestamp()
-        st.components.v1.html(f"""
-        <script>
-            try {{
-                const runAlert = () => {{
-                    window.parent.Swal.fire({{
-                        title: "Error",
-                        text: "El nombre no existe, ingrese un nuevo nombre",
-                        icon: "error",
-                        draggable: true,
-                        confirmButtonColor: '#1a73e8'
-                    }});
-                }};
-
-                if (!window.parent.Swal) {{
-                    const script = window.parent.document.createElement('script');
-                    script.src = 'https://cdn.jsdelivr.net/npm/sweetalert2@11';
-                    script.onload = runAlert;
-                    window.parent.document.head.appendChild(script);
-                }} else {{
-                    runAlert();
-                }}
-            }} catch (e) {{
-                console.error("SweetAlert2 parent injection failed:", e);
-            }}
-        </script>
-        """, height=0)
-        st.session_state["show_error_alert"] = False
-
-    return search_query, st.session_state["filter_class"]

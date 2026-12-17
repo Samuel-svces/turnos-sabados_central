@@ -19,6 +19,7 @@ import requests
 import msal
 import streamlit as st
 import time
+import threading
 import urllib.parse
 import base64
 
@@ -102,15 +103,29 @@ def is_sharepoint_configured() -> bool:
 
 _msal_client_cache = {}
 _http_session = None
+_thread_local_sessions = threading.local()
+
+def _build_resilient_session() -> requests.Session:
+    """Crea una sesión HTTP con pool de conexiones y keep-alive para Graph API."""
+    sess = requests.Session()
+    adapter = requests.adapters.HTTPAdapter(pool_connections=10, pool_maxsize=20, max_retries=2)
+    sess.mount("https://", adapter)
+    return sess
 
 def _get_session() -> requests.Session:
-    """Retorna una sesión HTTP con pool de conexiones y keep-alive para Graph API."""
+    """Retorna la sesión HTTP compartida (uso en el hilo principal)."""
     global _http_session
     if _http_session is None:
-        _http_session = requests.Session()
-        adapter = requests.adapters.HTTPAdapter(pool_connections=10, pool_maxsize=20, max_retries=2)
-        _http_session.mount("https://", adapter)
+        _http_session = _build_resilient_session()
     return _http_session
+
+def _get_thread_session() -> requests.Session:
+    """Retorna una sesión HTTP persistente por hilo (segura en ThreadPoolExecutor con keep-alive)."""
+    sess = getattr(_thread_local_sessions, "session", None)
+    if sess is None:
+        sess = _build_resilient_session()
+        _thread_local_sessions.session = sess
+    return sess
 
 
 def _get_msal_app() -> msal.ConfidentialClientApplication:
@@ -421,10 +436,86 @@ def add_sharepoint_list_item(list_key: str = "modificaciones_sabados", fields: d
     raise RuntimeError(f"Error al insertar en lista '{list_key}': HTTP {resp.status_code} — {resp.text[:300]}")
 
 
+def _execute_batch_requests(requests_list: list, headers: dict, ok_statuses: tuple = (200, 201, 204), max_retries: int = 3) -> list:
+    """
+    Ejecuta sub-peticiones en lotes Graph $batch (<= 20 por petición) reutilizando sesión
+    HTTP keep-alive por hilo e inspeccionando cada sub-respuesta para reintentar 429/5xx.
+    """
+    if not requests_list:
+        return []
+
+    import math
+    from concurrent.futures import ThreadPoolExecutor
+
+    batch_size = 20
+    num_batches = math.ceil(len(requests_list) / batch_size)
+
+    def _run_slice(slice_reqs: list) -> list:
+        pending = [dict(r, id=str(idx + 1)) for idx, r in enumerate(slice_reqs)]
+        completed_responses = []
+
+        for attempt in range(max_retries + 1):
+            if not pending:
+                break
+            sess = _get_thread_session()
+            resp = sess.post(
+                "https://graph.microsoft.com/v1.0/$batch",
+                headers=headers,
+                json={"requests": pending},
+                timeout=30,
+            )
+            if resp.status_code in (429, 502, 503, 504) and attempt < max_retries:
+                retry_after = float(resp.headers.get("Retry-After", 0) or 0)
+                time.sleep(max(retry_after, 0.5 * (2 ** attempt)))
+                continue
+            if resp.status_code != 200:
+                raise RuntimeError(f"Error en $batch de SharePoint List: HTTP {resp.status_code} — {resp.text[:300]}")
+
+            payload_json = resp.json() if hasattr(resp, "json") else {}
+            sub_responses = payload_json.get("responses")
+            if not isinstance(sub_responses, list):
+                return []
+
+            req_by_id = {str(r["id"]): r for r in pending}
+            next_pending = []
+            max_retry_wait = 0.0
+            for sub in sub_responses:
+                st_code = int(sub.get("status", 500) or 500)
+                sub_id = str(sub.get("id", ""))
+                if st_code in ok_statuses:
+                    completed_responses.append(sub)
+                elif st_code in (429, 502, 503, 504) and attempt < max_retries and sub_id in req_by_id:
+                    sub_headers = sub.get("headers") or {}
+                    ra = float(sub_headers.get("Retry-After", 0) or 0)
+                    max_retry_wait = max(max_retry_wait, ra)
+                    next_pending.append(req_by_id[sub_id])
+                else:
+                    err_body = str(sub.get("body", ""))[:220]
+                    raise RuntimeError(f"Fallo parcial en $batch SharePoint (id={sub_id}): HTTP {st_code} — {err_body}")
+
+            if next_pending:
+                time.sleep(max(max_retry_wait, 0.5 * (2 ** attempt)))
+                pending = [dict(r, id=str(i + 1)) for i, r in enumerate(next_pending)]
+            else:
+                pending = []
+
+        return completed_responses
+
+    if num_batches == 1:
+        return _run_slice(requests_list)
+
+    slices = [requests_list[i * batch_size : (i + 1) * batch_size] for i in range(num_batches)]
+    all_resps = []
+    with ThreadPoolExecutor(max_workers=min(4, num_batches)) as pool:
+        for chunk in pool.map(_run_slice, slices):
+            all_resps.extend(chunk)
+    return all_resps
+
+
 def add_sharepoint_list_items_batch(list_key: str = "modificaciones_sabados", items: list = None) -> bool:
     """
     Inserta una lista de elementos en la lista de SharePoint mediante peticiones por lotes ($batch)
-    de hasta 20 elementos cada una.
+    de hasta 20 elementos cada una, manteniendo keep-alive y reintentando sub-respuestas 429/5xx.
     """
     if not items:
         return True
@@ -434,41 +525,36 @@ def add_sharepoint_list_items_batch(list_key: str = "modificaciones_sabados", it
         "Authorization": f"Bearer {token}",
         "Content-Type": "application/json"
     }
-
-    import math
-    from concurrent.futures import ThreadPoolExecutor
-    batch_size = 20
-    num_batches = math.ceil(len(items) / batch_size)
-
-    def _send_add_batch(b_idx: int) -> None:
-        batch_slice = items[b_idx * batch_size : (b_idx + 1) * batch_size]
-        requests_payload = [
-            {
-                "id": str(i_idx + 1),
-                "method": "POST",
-                "url": f"/sites/{SHAREPOINT_SITE_ID}/lists/{list_id}/items",
-                "headers": {"Content-Type": "application/json"},
-                "body": {"fields": it_fields},
-            }
-            for i_idx, it_fields in enumerate(batch_slice)
-        ]
-        sess = _get_session() if num_batches == 1 else requests
-        resp = sess.post(
-            "https://graph.microsoft.com/v1.0/$batch",
-            headers=headers,
-            json={"requests": requests_payload},
-            timeout=30,
-        )
-        if resp.status_code != 200:
-            raise RuntimeError(f"Error en lote {b_idx + 1} de SharePoint List: HTTP {resp.status_code} — {resp.text[:300]}")
-
-    if num_batches == 1:
-        _send_add_batch(0)
-    else:
-        with ThreadPoolExecutor(max_workers=min(4, num_batches)) as pool:
-            list(pool.map(_send_add_batch, range(num_batches)))
-
+    requests_list = [
+        {
+            "method": "POST",
+            "url": f"/sites/{SHAREPOINT_SITE_ID}/lists/{list_id}/items",
+            "headers": {"Content-Type": "application/json"},
+            "body": {"fields": it_fields},
+        }
+        for it_fields in items
+    ]
+    _execute_batch_requests(requests_list, headers, ok_statuses=(200, 201))
     return True
+
+
+def update_sharepoint_list_item(list_key: str = "modificaciones_sabados", item_id: str = "", fields: dict = None, etag: str = None) -> dict:
+    """Actualiza campos de un elemento existente en SharePoint List con soporte opcional de ETag (If-Match)."""
+    if not item_id or not fields:
+        return {}
+    token = _get_access_token()
+    list_id = _get_list_id(list_key)
+    url = f"https://graph.microsoft.com/v1.0/sites/{SHAREPOINT_SITE_ID}/lists/{list_id}/items/{item_id}/fields"
+    headers = {
+        "Authorization": f"Bearer {token}",
+        "Content-Type": "application/json"
+    }
+    if etag:
+        headers["If-Match"] = etag
+    resp = _get_session().patch(url, headers=headers, json=fields, timeout=20)
+    if resp.status_code in (200, 204):
+        return resp.json() if resp.text else {}
+    raise RuntimeError(f"Error al actualizar item {item_id} de lista '{list_key}': HTTP {resp.status_code} — {resp.text[:300]}")
 
 
 def delete_sharepoint_list_item(list_key: str = "modificaciones_sabados", item_id: str = "") -> bool:
@@ -501,39 +587,14 @@ def delete_sharepoint_list_items_batch(list_key: str = "modificaciones_sabados",
         "Authorization": f"Bearer {token}",
         "Content-Type": "application/json"
     }
-
-    import math
-    from concurrent.futures import ThreadPoolExecutor
-    batch_size = 20
-    num_batches = math.ceil(len(item_ids) / batch_size)
-
-    def _send_delete_batch(b_idx: int) -> int:
-        batch_slice = item_ids[b_idx * batch_size : (b_idx + 1) * batch_size]
-        requests_payload = [
-            {
-                "id": str(i_idx + 1),
-                "method": "DELETE",
-                "url": f"/sites/{SHAREPOINT_SITE_ID}/lists/{list_id}/items/{it_id}",
-            }
-            for i_idx, it_id in enumerate(batch_slice)
-        ]
-        sess = _get_session() if num_batches == 1 else requests
-        resp = sess.post(
-            "https://graph.microsoft.com/v1.0/$batch",
-            headers=headers,
-            json={"requests": requests_payload},
-            timeout=30,
-        )
-        if resp.status_code != 200:
-            raise RuntimeError(f"Error en lote {b_idx + 1} de borrado: HTTP {resp.status_code} — {resp.text[:300]}")
-        return sum(1 for r in resp.json().get("responses", []) if r.get("status") in (200, 204))
-
-    if num_batches == 1:
-        deleted_total = _send_delete_batch(0)
-    else:
-        with ThreadPoolExecutor(max_workers=min(4, num_batches)) as pool:
-            deleted_total = sum(pool.map(_send_delete_batch, range(num_batches)))
-
-    return deleted_total
+    requests_list = [
+        {
+            "method": "DELETE",
+            "url": f"/sites/{SHAREPOINT_SITE_ID}/lists/{list_id}/items/{it_id}",
+        }
+        for it_id in item_ids
+    ]
+    resps = _execute_batch_requests(requests_list, headers, ok_statuses=(200, 204))
+    return len(resps) if resps else len(item_ids)
 
 

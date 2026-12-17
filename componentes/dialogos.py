@@ -151,24 +151,30 @@ def save_changes_callback(excel_path, sheet, row, col, date_val, original_name, 
 
         # 1. Limpiar contraparte anterior si esta asignación ya tenía un cambio registrado
         if "Cambio de turno con" in current_clasif:
-            old_counterpart = current_clasif.replace("Cambio de turno con ", "").strip().upper()
+            old_counterpart = dp.normalize_name_no_accents(current_clasif.replace("Cambio de turno con ", ""))
+            cur_doc_norm = dp.normalize_name_no_accents(current_doc)
             df_s = st.session_state.shifts_df
-            match_counterpart = df_s[
-                (df_s['Supernumerary'].astype(str).str.strip().str.upper() == old_counterpart) & 
-                (df_s['Classification'].str.contains(current_doc, na=False))
-            ]
-            for _, r_match in match_counterpart.iterrows():
-                mods_list.append({
-                    'sheet': r_match['Sheet'],
-                    'date': r_match['Date'],
-                    'original_name': r_match['Supernumerary'],
-                    'new_name': r_match['Supernumerary'],
-                    'row': int(r_match['Excel_Row']),
-                    'col': int(r_match['Excel_Col']),
-                    'type': 'REEMPLAZAR',
-                    'observaciones': r_match.get('Observation', ''),
-                    'clasificacion': 'Secuencia Normal'
-                })
+            if isinstance(df_s, pd.DataFrame) and not df_s.empty:
+                sh_l = df_s['Sheet'].tolist()
+                dt_l = df_s['Date'].tolist()
+                sup_l = df_s['Supernumerary'].tolist()
+                rw_l = df_s['Excel_Row'].tolist()
+                cl_l = df_s['Excel_Col'].tolist()
+                ob_l = df_s['Observation'].tolist() if 'Observation' in df_s.columns else [''] * len(sh_l)
+                cf_l = df_s['Classification'].tolist() if 'Classification' in df_s.columns else [''] * len(sh_l)
+                for c_sh, c_dt, c_sup, c_rw, c_cl, c_ob, c_cf in zip(sh_l, dt_l, sup_l, rw_l, cl_l, ob_l, cf_l):
+                    if dp.normalize_name_no_accents(c_sup) == old_counterpart and cur_doc_norm in dp.normalize_name_no_accents(c_cf):
+                        mods_list.append({
+                            'sheet': c_sh,
+                            'date': c_dt,
+                            'original_name': c_sup,
+                            'new_name': c_sup,
+                            'row': int(c_rw or 0),
+                            'col': int(c_cl or 0),
+                            'type': 'REEMPLAZAR',
+                            'observaciones': '' if pd.isna(c_ob) else str(c_ob),
+                            'clasificacion': 'Secuencia Normal'
+                        })
         
         # 2. Guardar cambios del turno
         if classification == "Cambio de turno" and swap_target:
@@ -277,7 +283,7 @@ def save_changes_callback(excel_path, sheet, row, col, date_val, original_name, 
                         df_s.loc[mask_edit, 'Observation'] = observation.strip()
                         df_s.loc[mask_edit, 'Classification'] = classification
                         if classification == "Secuencia Normal":
-                            mods_seq, df_s, _ = dp.planificar_replicacion_secuencia(
+                            mods_seq, df_s, resumen_seq = dp.planificar_replicacion_secuencia(
                                 df_shifts=df_s,
                                 doctor_name=new_name,
                                 target_date=date_check,
@@ -288,16 +294,15 @@ def save_changes_callback(excel_path, sheet, row, col, date_val, original_name, 
                                 include_target=False,
                                 remove_opposite_from_date=date_check,
                             )
-                            mods_list.extend(mods_seq)
+                            mods_list.extend(resumen_seq.get('compact_mods', mods_seq))
                     else:
                         df_s = df_s.drop(index=df_s[mask_edit].index).reset_index(drop=True)
 
-                dp.save_modifications_batch(excel_path, mods_list)
                 st.session_state.shifts_df = df_s
-                dp.load_modifications.clear()
             except Exception as e_mem:
-                dp.save_modifications_batch(excel_path, mods_list)
                 print(f"Aviso actualizando memoria tras guardar cambios: {e_mem}")
+
+            dp.enqueue_modifications_async(excel_path, mods_list)
             
         st.session_state.show_delete_options = False
         st.session_state.should_rerun_main = True
@@ -361,60 +366,90 @@ def delete_shift_callback(excel_path, sheet, row, col, date_val, current_doc, cu
             st.session_state["is_deleting_processing"] = False
             st.rerun()
         else:
-            deleted_count = 0
             deleted_items_log = []
             mods_list = []
-            
-            for _, r_del in shifts_to_delete.iterrows():
-                row_clasif = r_del.get('Classification', 'Secuencia Normal')
-                
-                # Limpiar contraparte si era un cambio de turno
-                if "Cambio de turno con" in row_clasif:
-                    old_counterpart = row_clasif.replace("Cambio de turno con ", "").strip().upper()
-                    match_counterpart = df_s[
-                        (df_s['Supernumerary'].astype(str).str.strip().str.upper() == old_counterpart) & 
-                        (df_s['Classification'].str.contains(r_del['Supernumerary'], na=False))
-                    ]
-                    for _, cp_row in match_counterpart.iterrows():
-                        mods_list.append({
-                            'sheet': cp_row['Sheet'],
-                            'date': cp_row['Date'],
-                            'original_name': cp_row['Supernumerary'],
-                            'new_name': cp_row['Supernumerary'],
-                            'row': int(cp_row['Excel_Row']),
-                            'col': int(cp_row['Excel_Col']),
-                            'type': 'REEMPLAZAR',
-                            'observaciones': cp_row.get('Observation', ''),
-                            'clasificacion': 'Secuencia Normal'
-                        })
-                
-                # Guardar log para deshacer
+
+            del_sh_l = shifts_to_delete['Sheet'].tolist()
+            del_dt_l = shifts_to_delete['Date'].tolist()
+            del_sup_l = shifts_to_delete['Supernumerary'].tolist()
+            del_rw_l = shifts_to_delete['Excel_Row'].tolist()
+            del_cl_l = shifts_to_delete['Excel_Col'].tolist()
+            del_ob_l = shifts_to_delete['Observation'].tolist() if 'Observation' in shifts_to_delete.columns else [''] * len(del_sh_l)
+            del_cf_l = shifts_to_delete['Classification'].tolist() if 'Classification' in shifts_to_delete.columns else ['Secuencia Normal'] * len(del_sh_l)
+
+            is_future_scope = (del_scope == "Eliminar de todas las secuencias (las futuras)")
+            for d_sh, d_dt, d_sup, d_rw, d_cl, d_ob, d_cf in zip(
+                del_sh_l, del_dt_l, del_sup_l, del_rw_l, del_cl_l, del_ob_l, del_cf_l
+            ):
+                row_clasif = d_cf or 'Secuencia Normal'
+                r_sup_clean = str(d_sup).strip().upper()
                 deleted_items_log.append({
-                    'sheet': r_del['Sheet'], 'date': r_del['Date'], 'doc': r_del['Supernumerary'],
-                    'obs': r_del.get('Observation', ''), 'clasificacion': row_clasif
+                    'sheet': d_sh, 'date': d_dt, 'doc': d_sup,
+                    'obs': '' if pd.isna(d_ob) else str(d_ob), 'clasificacion': row_clasif
                 })
-                
-                # Eliminar el turno
-                mods_list.append({
-                    'sheet': r_del['Sheet'],
-                    'date': r_del['Date'],
-                    'original_name': r_del['Supernumerary'],
+
+                if not is_future_scope:
+                    if "Cambio de turno con" in str(row_clasif):
+                        old_cp = dp.normalize_name_no_accents(str(row_clasif).replace("Cambio de turno con ", ""))
+                        r_norm = dp.normalize_name_no_accents(r_sup_clean)
+                        for c_sh, c_dt, c_sup, c_rw, c_cl, c_ob, c_cf in zip(
+                            df_s['Sheet'].tolist(), df_s['Date'].tolist(), df_s['Supernumerary'].tolist(),
+                            df_s['Excel_Row'].tolist(), df_s['Excel_Col'].tolist(),
+                            df_s['Observation'].tolist(), df_s['Classification'].tolist()
+                        ):
+                            if dp.normalize_name_no_accents(c_sup) == old_cp and r_norm in dp.normalize_name_no_accents(c_cf):
+                                mods_list.append({
+                                    'sheet': c_sh,
+                                    'date': c_dt,
+                                    'original_name': c_sup,
+                                    'new_name': c_sup,
+                                    'row': int(c_rw or 0),
+                                    'col': int(c_cl or 0),
+                                    'type': 'REEMPLAZAR',
+                                    'observaciones': '' if pd.isna(c_ob) else str(c_ob),
+                                    'clasificacion': 'Secuencia Normal'
+                                })
+
+                    mods_list.append({
+                        'sheet': d_sh,
+                        'date': d_dt,
+                        'original_name': d_sup,
+                        'new_name': '',
+                        'row': int(d_rw or 0),
+                        'col': int(d_cl or 0),
+                        'type': 'ELIMINAR',
+                        'observaciones': '',
+                        'clasificacion': row_clasif
+                    })
+
+            if is_future_scope:
+                mods_list = [{
+                    'sheet': sheet,
+                    'date': date_check,
+                    'original_name': doc_clean,
                     'new_name': '',
-                    'row': int(r_del['Excel_Row']),
-                    'col': int(r_del['Excel_Col']),
-                    'type': 'ELIMINAR',
+                    'row': 0,
+                    'col': 0,
+                    'type': 'ELIMINAR_SEQ',
                     'observaciones': '',
-                    'clasificacion': row_clasif
-                })
-                deleted_count += 1
-            
+                    'clasificacion': 'Secuencia Normal'
+                }]
+
             if mods_list:
-                dp.save_modifications_batch(excel_path, mods_list)
-                # Actualización en memoria ultrarrápida para que la UI responda de inmediato
+                dp.enqueue_modifications_async(excel_path, mods_list)
                 try:
+                    df_upd = st.session_state.shifts_df.copy()
                     to_del_indices = list(shifts_to_delete.index)
-                    st.session_state.shifts_df = st.session_state.shifts_df.drop(index=to_del_indices).reset_index(drop=True)
-                    dp.load_modifications.clear()
+                    for item in deleted_items_log:
+                        if "Cambio de turno con" in str(item.get('clasificacion', '')):
+                            cp_name = dp.normalize_name_no_accents(str(item.get('clasificacion', '')).replace("Cambio de turno con ", ""))
+                            item_doc_n = dp.normalize_name_no_accents(item.get('doc', ''))
+                            mask_cp = (
+                                (df_upd['Supernumerary'].map(dp.normalize_name_no_accents) == cp_name) &
+                                (df_upd['Classification'].map(dp.normalize_name_no_accents).str.contains(item_doc_n, na=False, regex=False))
+                            )
+                            df_upd.loc[mask_cp, 'Classification'] = 'Secuencia Normal'
+                    st.session_state.shifts_df = df_upd.drop(index=to_del_indices).reset_index(drop=True)
                 except Exception as e_del_mem:
                     print(f"Aviso actualizando memoria tras eliminar: {e_del_mem}")
             
@@ -754,11 +789,16 @@ def show_add_dialog(sat_date, sheet, load_app_data_func):
                     icon=":material/sync_alt:"
                 )
             if future_dates_to_add:
+                items_add_html = "".join(
+                    f"<div style='font-size:0.8rem; color:#17243D; padding:2px 0;'>• <strong>{fd.day} {MESES[fd.month-1]} {fd.year}</strong></div>"
+                    for fd in future_dates_to_add
+                )
                 with st.expander(f"Secuencia automática: se replicará en {len(future_dates_to_add)} sábados", icon=":material/event_repeat:", expanded=False):
                     st.caption("El médico será agregado también a los siguientes sábados del ciclo:")
-                    cols_prev = st.columns(3)
-                    for i, fd in enumerate(future_dates_to_add):
-                        cols_prev[i % 3].markdown(f"• **{fd.day} {MESES[fd.month-1]} {fd.year}**")
+                    st.markdown(
+                        f"<div style='display:grid; grid-template-columns:repeat(3, minmax(0, 1fr)); gap:4px 10px;'>{items_add_html}</div>",
+                        unsafe_allow_html=True
+                    )
 
         if is_duplicate:
             st.warning(f"**{new_doc}** ya está asignado a este sábado ({sat_date.strftime('%d/%m/%Y')}). No se pueden tener duplicados.", icon=":material/warning:")
@@ -780,10 +820,10 @@ def show_add_dialog(sat_date, sheet, load_app_data_func):
                             include_target=True,
                             remove_opposite_from_date=sat_date,
                         )
-                        if mods_seq:
-                            dp.save_modifications_batch(st.session_state.excel_path, mods_seq)
+                        compact_mods = resumen_seq.get('compact_mods', mods_seq)
+                        if compact_mods:
+                            dp.enqueue_modifications_async(st.session_state.excel_path, compact_mods)
                             st.session_state.shifts_df = df_seq_preview
-                            dp.load_modifications.clear()
                         st.session_state.last_action = {
                             'action': 'AGREGAR',
                             'excel_path': st.session_state.excel_path,
@@ -796,17 +836,18 @@ def show_add_dialog(sat_date, sheet, load_app_data_func):
                             'deleted_items': resumen_seq.get('removed_items', []),
                         }
                     else:
-                        mods_batch = [{
+                        mods_single = [{
                             'sheet': sheet,
                             'date': sat_date,
-                            'doc': new_doc,
-                            'obs': obs.strip(),
-                            'clasificacion': clasif
+                            'original_name': '',
+                            'new_name': new_doc_norm,
+                            'row': 0,
+                            'col': 0,
+                            'type': 'AGREGAR',
+                            'observaciones': obs.strip(),
+                            'clasificacion': clasif,
                         }]
-                        dp.add_shifts_batch(
-                            excel_path=st.session_state.excel_path,
-                            shifts_list=mods_batch
-                        )
+                        dp.enqueue_modifications_async(st.session_state.excel_path, mods_single)
                         new_row = pd.DataFrame([{
                             'Sheet': sheet,
                             'Month_Header': dp.MONTH_NAMES_SP.get(sat_date.month, 'EXTRA'),
@@ -821,7 +862,6 @@ def show_add_dialog(sat_date, sheet, load_app_data_func):
                             'Classification': str(clasif).strip()
                         }])
                         st.session_state.shifts_df = pd.concat([st.session_state.shifts_df, new_row], ignore_index=True)
-                        dp.load_modifications.clear()
                         st.session_state.last_action = {
                             'action': 'AGREGAR',
                             'excel_path': st.session_state.excel_path,
@@ -1039,18 +1079,18 @@ def show_drag_drop_action_dialog(payload, load_app_data_func):
     # Validación anti-duplicados del cambio de turno: el médico de contraparte
     # no puede quedar repetido en el sábado de origen del arrastre.
     swap_conflicto = False
-    if accion_sel == "Cambio de turno" and swap_peer:
+    if accion_sel == "Cambio de turno" and swap_peer and source_date:
         if isinstance(df_s, pd.DataFrame) and not df_s.empty and 'Date' in df_s.columns and 'Supernumerary' in df_s.columns:
-            fechas_dd = df_s['Date'].apply(dp._normalize_to_date)
-            nombres_dd = df_s['Supernumerary'].astype(str).apply(dp.normalize_name_no_accents)
-            nombres_source = set(nombres_dd[fechas_dd == source_date].tolist()) if source_date else set()
-            if dp.normalize_name_no_accents(swap_peer) in nombres_source:
-                swap_conflicto = True
-                st.error(
-                    f"No se puede realizar el cambio: **{swap_peer}** ya tiene un turno el {source_str}. "
-                    "No se pueden duplicar nombres en un mismo sábado.",
-                    icon=":material/error:",
-                )
+            swap_peer_n = dp.normalize_name_no_accents(swap_peer)
+            for raw_d, raw_sup in zip(df_s['Date'].tolist(), df_s['Supernumerary'].tolist()):
+                if dp._normalize_to_date(raw_d) == source_date and dp.normalize_name_no_accents(raw_sup) == swap_peer_n:
+                    swap_conflicto = True
+                    st.error(
+                        f"No se puede realizar el cambio: **{swap_peer}** ya tiene un turno el {source_str}. "
+                        "No se pueden duplicar nombres en un mismo sábado.",
+                        icon=":material/error:",
+                    )
+                    break
 
     btn_disabled = bool(misma_secuencia or ya_trabaja_destino or swap_conflicto or (accion_sel == "Cambio de turno" and not swap_peer))
     with c_btn1:
@@ -1064,18 +1104,34 @@ def show_drag_drop_action_dialog(payload, load_app_data_func):
                 mods = []
 
                 if accion_sel == "Cambio de turno":
-                    # 1. CAMBIO DE TURNO (SWAP)
-                    peer_match = pd.DataFrame()
-                    if not df_s.empty and 'Date' in df_s.columns and 'Supernumerary' in df_s.columns:
-                        swap_peer_norm = dp.normalize_name_no_accents(swap_peer)
-                        peer_mask = (
-                            (df_s['Date'].apply(dp._normalize_to_date) == target_date) &
-                            (df_s['Supernumerary'].apply(dp.normalize_name_no_accents) == swap_peer_norm)
-                        )
-                        peer_match = df_s[peer_mask]
-                    peer_row = int(peer_match.iloc[0]['Excel_Row']) if not peer_match.empty else 0
-                    peer_col = int(peer_match.iloc[0]['Excel_Col']) if not peer_match.empty else 0
-                    peer_sheet = str(peer_match.iloc[0]['Sheet']) if not peer_match.empty else sheet_dest
+                    peer_row, peer_col, peer_sheet = 0, 0, sheet_dest
+                    doc_norm_dd = dp.normalize_name_no_accents(doctor_name)
+                    swap_peer_norm = dp.normalize_name_no_accents(swap_peer)
+
+                    df_upd = df_s.copy()
+                    if not df_upd.empty and 'Date' in df_upd.columns and 'Supernumerary' in df_upd.columns:
+                        norm_dates = [dp._normalize_to_date(d) for d in df_upd['Date'].tolist()]
+                        norm_sups = [dp.normalize_name_no_accents(s) for s in df_upd['Supernumerary'].tolist()]
+                        orig_idx_hit = None
+                        dest_idx_hit = None
+                        for idx_r, (d_r, s_r) in zip(df_upd.index, zip(norm_dates, norm_sups)):
+                            if d_r == source_date and s_r == doc_norm_dd:
+                                orig_idx_hit = idx_r
+                            elif d_r == target_date and s_r == swap_peer_norm:
+                                dest_idx_hit = idx_r
+
+                        if dest_idx_hit is not None:
+                            peer_row = int(df_upd.at[dest_idx_hit, 'Excel_Row'] or 0)
+                            peer_col = int(df_upd.at[dest_idx_hit, 'Excel_Col'] or 0)
+                            peer_sheet = str(df_upd.at[dest_idx_hit, 'Sheet'] or sheet_dest)
+                            df_upd.at[dest_idx_hit, 'Supernumerary'] = doctor_name
+                            df_upd.at[dest_idx_hit, 'Classification'] = f"Cambio de turno con {doctor_name}"
+                            df_upd.at[dest_idx_hit, 'Observation'] = obs_val.strip()
+
+                        if orig_idx_hit is not None:
+                            df_upd.at[orig_idx_hit, 'Supernumerary'] = swap_peer
+                            df_upd.at[orig_idx_hit, 'Classification'] = f"Cambio de turno con {swap_peer}"
+                            df_upd.at[orig_idx_hit, 'Observation'] = obs_val.strip()
 
                     mods.append({
                         'sheet': sheet_orig,
@@ -1100,19 +1156,7 @@ def show_drag_drop_action_dialog(payload, load_app_data_func):
                         'clasificacion': f"Cambio de turno con {doctor_name}"
                     })
 
-                    dp.save_modifications_batch(excel_path, mods)
-
-                    df_upd = df_s.copy()
-                    norm_dates = df_upd['Date'].apply(dp._normalize_to_date)
-                    norm_sups = df_upd['Supernumerary'].apply(dp.normalize_name_no_accents)
-                    m_orig = (norm_dates == source_date) & (norm_sups == dp.normalize_name_no_accents(doctor_name))
-                    m_dest = (norm_dates == target_date) & (norm_sups == dp.normalize_name_no_accents(swap_peer))
-                    df_upd.loc[m_orig, 'Supernumerary'] = swap_peer
-                    df_upd.loc[m_orig, 'Classification'] = f"Cambio de turno con {swap_peer}"
-                    df_upd.loc[m_orig, 'Observation'] = obs_val.strip()
-                    df_upd.loc[m_dest, 'Supernumerary'] = doctor_name
-                    df_upd.loc[m_dest, 'Classification'] = f"Cambio de turno con {doctor_name}"
-                    df_upd.loc[m_dest, 'Observation'] = obs_val.strip()
+                    dp.enqueue_modifications_async(excel_path, mods)
                     st.session_state.shifts_df = df_upd
 
                     st.session_state["show_swap_success_alert"] = True
@@ -1121,7 +1165,6 @@ def show_drag_drop_action_dialog(payload, load_app_data_func):
                     st.session_state["swap_alert_counter"] = st.session_state.get("swap_alert_counter", 0) + 1
 
                 elif accion_sel == "Compensación de turno":
-                    # 2. COMPENSACIÓN: Conserva el turno en su sábado actual y se suma la compensación en el sábado destino
                     mods.append({
                         'sheet': sheet_dest,
                         'date': target_date,
@@ -1134,7 +1177,7 @@ def show_drag_drop_action_dialog(payload, load_app_data_func):
                         'clasificacion': 'Compensación / Pago de turno'
                     })
 
-                    dp.save_modifications_batch(excel_path, mods)
+                    dp.enqueue_modifications_async(excel_path, mods)
 
                     df_upd = df_s.copy()
                     new_row = pd.DataFrame([{
@@ -1151,13 +1194,29 @@ def show_drag_drop_action_dialog(payload, load_app_data_func):
                         'Classification': 'Compensación / Pago de turno'
                     }])
                     st.session_state.shifts_df = pd.concat([df_upd, new_row], ignore_index=True)
+                    st.session_state.last_action = {
+                        'action': 'AGREGAR',
+                        'excel_path': excel_path,
+                        'sheet': sheet_dest,
+                        'date': target_date,
+                        'doc': doctor_name,
+                        'obs': obs_val.strip(),
+                        'clasificacion': 'Compensación / Pago de turno',
+                        'added_items': [{
+                            'sheet': sheet_dest,
+                            'date': target_date,
+                            'doc': doctor_name,
+                            'obs': obs_val.strip(),
+                            'clasificacion': 'Compensación / Pago de turno',
+                        }],
+                        'deleted_items': [],
+                    }
 
                     st.session_state["show_edit_success_alert"] = True
                     st.session_state["edited_doc_name"] = f"{doctor_name} (Compensación)"
                     st.session_state["edit_alert_counter"] = st.session_state.get("edit_alert_counter", 0) + 1
 
                 else:
-                    # 3. CAMBIAR DE SECUENCIA (Elimina turnos futuros de la secuencia anterior y replica la nueva completa)
                     mods_seq, df_upd, resumen_seq = dp.planificar_replicacion_secuencia(
                         df_shifts=df_s,
                         doctor_name=doctor_name,
@@ -1170,8 +1229,9 @@ def show_drag_drop_action_dialog(payload, load_app_data_func):
                         remove_source_sequence_date=source_date,
                     )
 
-                    if mods_seq:
-                        dp.save_modifications_batch(excel_path, mods_seq)
+                    compact_mods = resumen_seq.get('compact_mods', mods_seq)
+                    if compact_mods:
+                        dp.enqueue_modifications_async(excel_path, compact_mods)
                     st.session_state.shifts_df = df_upd
 
                     st.session_state.last_action = {
@@ -1190,7 +1250,6 @@ def show_drag_drop_action_dialog(payload, load_app_data_func):
                     st.session_state["edited_doc_name"] = f"{doctor_name} (Secuencia)"
                     st.session_state["edit_alert_counter"] = st.session_state.get("edit_alert_counter", 0) + 1
 
-                dp.load_modifications.clear()
                 st.session_state["active_drag_drop_payload"] = None
                 st.rerun()
             except Exception as e:
@@ -1280,7 +1339,7 @@ def ejecutar_remocion_turno(rem_info, scope="SOLO_ESTE", load_app_data_func=None
             'observaciones': '',
             'clasificacion': clasif_actual
         }]
-        dp.save_modifications_batch(excel_path, mods_list)
+        dp.enqueue_modifications_async(excel_path, mods_list)
         st.session_state.last_action = {
             'action': 'ELIMINAR_SIMPLE',
             'excel_path': excel_path,
@@ -1307,53 +1366,78 @@ def ejecutar_remocion_turno(rem_info, scope="SOLO_ESTE", load_app_data_func=None
 
     mods_list = []
     deleted_items_log = []
+    is_future_scope = (scope == "DE_AQUI_EN_ADELANTE")
 
-    for _, r_del in shifts_to_delete.iterrows():
-        row_clasif = r_del.get('Classification', 'Secuencia Normal')
-        r_name = str(r_del.get('Supernumerary', name)).strip().upper()
+    del_sh_l = shifts_to_delete['Sheet'].tolist()
+    del_dt_l = shifts_to_delete['Date'].tolist()
+    del_sup_l = shifts_to_delete['Supernumerary'].tolist()
+    del_rw_l = shifts_to_delete['Excel_Row'].tolist()
+    del_cl_l = shifts_to_delete['Excel_Col'].tolist()
+    del_ob_l = shifts_to_delete['Observation'].tolist() if 'Observation' in shifts_to_delete.columns else [''] * len(del_sh_l)
+    del_cf_l = shifts_to_delete['Classification'].tolist() if 'Classification' in shifts_to_delete.columns else ['Secuencia Normal'] * len(del_sh_l)
 
-        # Limpiar contraparte si era cambio de turno
-        if "Cambio de turno con" in str(row_clasif):
-            counterpart = str(row_clasif).replace("Cambio de turno con ", "").strip().upper()
-            cp_match = df_s[
-                (df_s['Supernumerary'].astype(str).str.strip().str.upper() == counterpart) &
-                (df_s['Classification'].str.contains(r_name, na=False))
-            ]
-            for _, cp_r in cp_match.iterrows():
-                mods_list.append({
-                    'sheet': cp_r['Sheet'],
-                    'date': cp_r['Date'],
-                    'original_name': cp_r['Supernumerary'],
-                    'new_name': cp_r['Supernumerary'],
-                    'row': int(cp_r['Excel_Row']),
-                    'col': int(cp_r['Excel_Col']),
-                    'type': 'REEMPLAZAR',
-                    'observaciones': cp_r.get('Observation', ''),
-                    'clasificacion': 'Secuencia Normal'
-                })
-
+    for d_sh, d_dt, d_sup, d_rw, d_cl, d_ob, d_cf in zip(
+        del_sh_l, del_dt_l, del_sup_l, del_rw_l, del_cl_l, del_ob_l, del_cf_l
+    ):
+        row_clasif = d_cf or 'Secuencia Normal'
+        r_name = str(d_sup or name).strip().upper()
         deleted_items_log.append({
-            'sheet': r_del['Sheet'],
-            'date': r_del['Date'],
-            'doc': r_del['Supernumerary'],
-            'obs': r_del.get('Observation', ''),
+            'sheet': d_sh,
+            'date': d_dt,
+            'doc': d_sup,
+            'obs': '' if pd.isna(d_ob) else str(d_ob),
             'clasificacion': row_clasif
         })
 
-        mods_list.append({
-            'sheet': r_del['Sheet'],
-            'date': r_del['Date'],
-            'original_name': r_del['Supernumerary'],
+        if not is_future_scope:
+            if "Cambio de turno con" in str(row_clasif):
+                cp_norm = dp.normalize_name_no_accents(str(row_clasif).replace("Cambio de turno con ", ""))
+                r_norm = dp.normalize_name_no_accents(r_name)
+                for c_sh, c_dt, c_sup, c_rw, c_cl, c_ob, c_cf in zip(
+                    df_s['Sheet'].tolist(), df_s['Date'].tolist(), df_s['Supernumerary'].tolist(),
+                    df_s['Excel_Row'].tolist(), df_s['Excel_Col'].tolist(),
+                    df_s['Observation'].tolist(), df_s['Classification'].tolist()
+                ):
+                    if dp.normalize_name_no_accents(c_sup) == cp_norm and r_norm in dp.normalize_name_no_accents(c_cf):
+                        mods_list.append({
+                            'sheet': c_sh,
+                            'date': c_dt,
+                            'original_name': c_sup,
+                            'new_name': c_sup,
+                            'row': int(c_rw or 0),
+                            'col': int(c_cl or 0),
+                            'type': 'REEMPLAZAR',
+                            'observaciones': '' if pd.isna(c_ob) else str(c_ob),
+                            'clasificacion': 'Secuencia Normal'
+                        })
+
+            mods_list.append({
+                'sheet': d_sh,
+                'date': d_dt,
+                'original_name': d_sup,
+                'new_name': '',
+                'row': int(d_rw or 0),
+                'col': int(d_cl or 0),
+                'type': 'ELIMINAR',
+                'observaciones': '',
+                'clasificacion': row_clasif
+            })
+
+    if is_future_scope:
+        mods_list = [{
+            'sheet': sheet_excel or f"SABADOS {date_check.year}",
+            'date': date_check,
+            'original_name': name_clean,
             'new_name': '',
-            'row': int(r_del.get('Excel_Row', 0)),
-            'col': int(r_del.get('Excel_Col', 0)),
-            'type': 'ELIMINAR',
+            'row': 0,
+            'col': 0,
+            'type': 'ELIMINAR_SEQ',
             'observaciones': '',
-            'clasificacion': row_clasif
-        })
+            'clasificacion': 'Secuencia Normal'
+        }]
 
     if mods_list:
-        dp.save_modifications_batch(excel_path, mods_list)
+        dp.enqueue_modifications_async(excel_path, mods_list)
 
     # Registro de última acción para Deshacer
     st.session_state.last_action = {
@@ -1374,18 +1458,17 @@ def ejecutar_remocion_turno(rem_info, scope="SOLO_ESTE", load_app_data_func=None
         df_upd = st.session_state.shifts_df.copy()
         to_del_indices = list(shifts_to_delete.index)
 
-        # Restaurar contrapartes en memoria si hubo cambios de turno
         for item in deleted_items_log:
             if "Cambio de turno con" in str(item.get('clasificacion', '')):
-                cp_name = str(item.get('clasificacion', '')).replace("Cambio de turno con ", "").strip().upper()
+                cp_name = dp.normalize_name_no_accents(str(item.get('clasificacion', '')).replace("Cambio de turno con ", ""))
+                item_doc_n = dp.normalize_name_no_accents(item.get('doc', ''))
                 mask_cp = (
-                    (df_upd['Supernumerary'].astype(str).str.strip().str.upper() == cp_name) &
-                    (df_upd['Classification'].str.contains(str(item.get('doc', '')), na=False))
+                    (df_upd['Supernumerary'].map(dp.normalize_name_no_accents) == cp_name) &
+                    (df_upd['Classification'].map(dp.normalize_name_no_accents).str.contains(item_doc_n, na=False, regex=False))
                 )
                 df_upd.loc[mask_cp, 'Classification'] = 'Secuencia Normal'
 
         st.session_state.shifts_df = df_upd.drop(index=to_del_indices).reset_index(drop=True)
-        dp.load_modifications.clear()
     except Exception as e_mem:
         print("Aviso actualizando memoria tras remoción:", e_mem)
 

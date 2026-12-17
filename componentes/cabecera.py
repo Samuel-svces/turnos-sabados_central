@@ -54,7 +54,17 @@ def renderizar_cabecera(logo_b64: str, cargar_datos_fn):
                     st.rerun()
 
                 st.markdown("<div style='margin-top:0.8rem; margin-bottom:0.8rem; border-top:1px solid #e2e8f0;'></div>", unsafe_allow_html=True)
+                sync_status = dp.get_sync_status()
+                if sync_status.get("failed_ops", 0) > 0:
+                    st.warning(
+                        f"{sync_status['failed_ops']} cambio(s) pendiente(s) por reintentar en SharePoint.",
+                        icon=":material/cloud_off:",
+                    )
+                elif sync_status.get("pending_ops", 0) > 0 or sync_status.get("in_flight", 0) > 0:
+                    st.caption(f"Sincronizando cambios en segundo plano ({sync_status.get('pending_ops', 0)} en cola)...")
+
                 if st.button("Sincronizar con SharePoint", use_container_width=True, type="primary", key="btn_admin_sincronizar_sp"):
+                    dp.flush_pending_sync(timeout=15.0)
                     st.session_state["force_refresh_personal"] = True
                     c_dir = os.path.join(os.path.dirname(os.path.dirname(__file__)), ".cache")
                     if os.path.exists(c_dir):
