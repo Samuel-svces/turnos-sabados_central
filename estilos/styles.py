@@ -607,6 +607,9 @@ def apply_styles():
     .doc-btn-wrap {
         position: relative;
         width: 100%;
+        margin-bottom: 0.35rem;
+    }
+    .doc-btn-wrap:last-child {
         margin-bottom: 0px;
     }
 
