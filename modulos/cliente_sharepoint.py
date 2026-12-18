@@ -102,13 +102,14 @@ def is_sharepoint_configured() -> bool:
 # ---------------------------------------------------------------------------
 
 _msal_client_cache = {}
+_token_lock = threading.Lock()
 _http_session = None
 _thread_local_sessions = threading.local()
 
 def _build_resilient_session() -> requests.Session:
     """Crea una sesión HTTP con pool de conexiones y keep-alive para Graph API."""
     sess = requests.Session()
-    adapter = requests.adapters.HTTPAdapter(pool_connections=10, pool_maxsize=20, max_retries=2)
+    adapter = requests.adapters.HTTPAdapter(pool_connections=16, pool_maxsize=32, max_retries=2)
     sess.mount("https://", adapter)
     return sess
 
@@ -150,14 +151,15 @@ def _get_msal_app() -> msal.ConfidentialClientApplication:
 
 def _get_access_token() -> str:
     """
-    Obtiene un token de aplicación (client credentials flow).
+    Obtiene un token de aplicación (client credentials flow) protegido contra concurrencia.
     Reutiliza el token almacenado en memoria hasta que expire (~60-90 min),
     evitando peticiones HTTP innecesarias a login.microsoftonline.com.
     """
-    app = _get_msal_app()
-    result = app.acquire_token_for_client(
-        scopes=["https://graph.microsoft.com/.default"]
-    )
+    with _token_lock:
+        app = _get_msal_app()
+        result = app.acquire_token_for_client(
+            scopes=["https://graph.microsoft.com/.default"]
+        )
     if "access_token" not in result:
         raise RuntimeError(
             f"No se pudo obtener token de Azure AD: {result.get('error_description', result)}"
@@ -387,21 +389,35 @@ def _get_list_id(list_key: str = "modificaciones_sabados") -> str:
 
 def get_sharepoint_list_items(list_key: str = "modificaciones_sabados") -> list:
     """
-    Obtiene todos los elementos de la lista de SharePoint indicada,
-    siguiendo la paginación (@odata.nextLink) hasta recuperar todos los registros.
+    Obtiene todos los elementos de la lista de SharePoint indicada con proyección de columnas ($select)
+    cuando aplica, siguiendo la paginación (@odata.nextLink) hasta recuperar todos los registros.
     """
     token = _get_access_token()
     list_id = _get_list_id(list_key)
     if not list_id:
         raise ValueError(f"No se ha configurado list_id para '{list_key}'.")
 
-    url = f"https://graph.microsoft.com/v1.0/sites/{SHAREPOINT_SITE_ID}/lists/{list_id}/items?expand=fields&$top=5000"
+    select_cols = (
+        "Title,ORIGINAL_NAME,NEW_NAME,TYPE,SHEET,CLASIFICACION,"
+        "OBSERVACIONES,ROW,COL,FECHA,Created,Modified"
+    )
+    base_items_url = f"https://graph.microsoft.com/v1.0/sites/{SHAREPOINT_SITE_ID}/lists/{list_id}/items"
+    url = (
+        f"{base_items_url}?expand=fields($select={select_cols})&$top=5000"
+        if list_key == "modificaciones_sabados"
+        else f"{base_items_url}?expand=fields&$top=5000"
+    )
     headers = {"Authorization": f"Bearer {token}"}
     session = _get_session()
-    
+
     all_items = []
+    used_select = (list_key == "modificaciones_sabados")
     while url:
         resp = session.get(url, headers=headers, timeout=30)
+        if resp.status_code == 400 and used_select and not all_items:
+            used_select = False
+            url = f"{base_items_url}?expand=fields&$top=5000"
+            continue
         if resp.status_code != 200:
             raise RuntimeError(f"Error al consultar lista '{list_key}': HTTP {resp.status_code} — {resp.text[:300]}")
         data = resp.json()

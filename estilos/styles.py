@@ -24,8 +24,8 @@ def apply_styles():
     _CSS_MTIME = cur_mtime
     css_content = textwrap.dedent("""
     <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.11.3/font/bootstrap-icons.min.css">
+    <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Outfit:wght@300;400;500;600;700;800&family=Plus+Jakarta+Sans:wght@300;400;500;600;700;800&display=swap">
     <style>
-    @import url('https://fonts.googleapis.com/css2?family=Outfit:wght@300;400;500;600;700;800&family=Plus+Jakarta+Sans:wght@300;400;500;600;700;800&display=swap');
     
     :root {
         --usv-user-initials: "JJ";
@@ -127,12 +127,18 @@ def apply_styles():
         max-width: 100% !important;
     }
 
-    /* Margen lateral para el contenido de la aplicación debajo del topbar */
-    div[data-testid="stMainBlockContainer"] > div[data-testid="stVerticalBlock"] > div[data-testid="stElementContainer"]:not(:has(.topbar-brand)):not(:has(style)):not(:has(.app-topbar-marker)),
-    div[data-testid="stMainBlockContainer"] > div[data-testid="stVerticalBlock"] > div[data-testid="stLayoutWrapper"]:not(:has(.topbar-brand)) {
+    /* Margen lateral para el contenido de la aplicación debajo del topbar (sin recorrer todo el árbol) */
+    div[data-testid="stMainBlockContainer"] > div[data-testid="stVerticalBlock"] > div[data-testid="stElementContainer"],
+    div[data-testid="stMainBlockContainer"] > div[data-testid="stVerticalBlock"] > div[data-testid="stLayoutWrapper"] {
         padding-left: 1.5rem !important;
         padding-right: 1.5rem !important;
         box-sizing: border-box !important;
+    }
+    div[data-testid="stMainBlockContainer"] > div[data-testid="stVerticalBlock"] > div[data-testid="stElementContainer"]:has(> div > style),
+    div[data-testid="stMainBlockContainer"] > div[data-testid="stVerticalBlock"] > div[data-testid="stElementContainer"]:has(> div .app-topbar-marker),
+    div[data-testid="stMainBlockContainer"] > div[data-testid="stVerticalBlock"] > div[data-testid="stLayoutWrapper"]:has(> div[data-testid="stHorizontalBlock"] .topbar-brand) {
+        padding-left: 0px !important;
+        padding-right: 0px !important;
     }
     
     h1, h2, h3 {
@@ -148,12 +154,8 @@ def apply_styles():
     /* Ocultar marcador superior y contenedores de estilo/marcadores */
     .header-banner-marker,
     .app-topbar-marker,
-    div[data-testid="stElementContainer"]:has(style),
     div[data-testid="stElementContainer"]:has(.app-topbar-marker),
-    div[data-testid="stElementContainer"]:has(.header-banner-marker),
-    div.element-container:has(style),
-    div.element-container:has(.app-topbar-marker),
-    div.element-container:has(.header-banner-marker) {
+    div[data-testid="stElementContainer"]:has(.header-banner-marker) {
         display: none !important;
         height: 0px !important;
         min-height: 0px !important;
@@ -323,20 +325,15 @@ def apply_styles():
 }
     
     /* Resetear margen, bordes y sombras de alertas y notificaciones y sus contenedores */
-    div[data-testid="stElementContainer"]:has(div[data-testid="stAlert"]),
-    div[data-testid="stElementContainer"]:has(div[data-testid="stNotification"]),
-    div[data-testid="stElementContainer"]:has(div[role="alert"]),
-    div.element-container:has(.stAlert),
-    div.element-container:has(.stNotification),
-    div.element-container:has([role="alert"]) {
+    div[data-testid="stElementContainer"]:has(> div > div[data-testid="stAlert"]),
+    div[data-testid="stElementContainer"]:has(> div > div[data-testid="stNotification"]) {
         margin: 0px !important;
         padding: 0px !important;
         border: none !important;
         box-shadow: none !important;
     }
     
-    div[data-testid="stNotification"], div[data-testid="stAlert"], .stAlert, div[role="alert"],
-    div[data-testid="stNotification"] *, div[data-testid="stAlert"] *, .stAlert *, div[role="alert"] * {
+    div[data-testid="stNotification"], div[data-testid="stAlert"], .stAlert, div[role="alert"] {
         margin: 0px !important;
         border: none !important;
         box-shadow: none !important;
@@ -509,7 +506,7 @@ def apply_styles():
         text-align: center;
         border: 1px solid #dcedc8;
         word-break: break-word;
-        transition: all 0.15s;
+        transition: background-color 150ms ease, border-color 150ms ease, transform 150ms ease;
         position: relative;
         overflow: visible;
         cursor: default;
@@ -720,18 +717,6 @@ def apply_styles():
         display: none;
     }
 
-    /* Fila de búsqueda sin recuadro de borde */
-    div[data-testid="stHorizontalBlock"]:has(.search-label) {
-        background-color: transparent !important;
-        border: none !important;
-        border-radius: 0px !important;
-        padding: 0.35rem 0rem !important;
-        align-items: center !important;
-        justify-content: center !important;
-        margin-bottom: 0.25rem !important;
-        box-shadow: none !important;
-    }
-    
     /* Ocultar por completo el contenedor del marcador para que no ocupe espacio vertical */
     div[data-testid="stElementContainer"]:has(.columns-card-marker) {
         display: none !important;
@@ -750,9 +735,9 @@ def apply_styles():
         padding: 0px !important;
     }
 
-    /* Contenedor de columnas como una tarjeta interna premium (recuadro de la tabla de turnos) */
-    div[data-testid="stVerticalBlock"]:has(.columns-card-marker):not(:has(.info-notice-card)):not(:has(.custom-search-marker)),
-    div[data-testid="stLayoutWrapper"]:has(.columns-card-marker):not(:has(.info-notice-card)):not(:has(.custom-search-marker)) {
+    /* Contenedor de columnas como tarjeta interna (alcance por hijo directo sin escanear el subárbol) */
+    div[data-testid="stVerticalBlock"]:has(> div[data-testid="stElementContainer"] .columns-card-marker),
+    div[data-testid="stLayoutWrapper"]:has(> div[data-testid="stVerticalBlock"] > div[data-testid="stElementContainer"] .columns-card-marker) {
         background-color: #ffffff !important;
         border-radius: 12px !important;
         padding: 0.25rem 1rem 1rem 1rem !important;
@@ -774,35 +759,7 @@ def apply_styles():
         margin-bottom: 0px !important;
     }
     
-    div[data-testid="stHorizontalBlock"]:has(.search-label) div[data-testid="column"] {
-        display: flex !important;
-        flex-direction: column !important;
-        justify-content: center !important;
-        align-items: stretch !important;
-    }
-    
-    /* Resetear todos los contenedores intermedios de Streamlit en la fila de búsqueda */
-    div[data-testid="stHorizontalBlock"]:has(.search-label) div[data-testid="stElementContainer"] {
-        margin: 0 !important;
-        padding: 0 !important;
-        display: flex !important;
-        flex-direction: column !important;
-        justify-content: center !important;
-    }
-    
-    div[data-testid="stHorizontalBlock"]:has(.search-label) div[data-testid="stMarkdownContainer"],
-    div[data-testid="stHorizontalBlock"]:has(.search-label) div[data-testid="stMarkdownContainer"] p {
-        margin: 0 !important;
-        padding: 0 !important;
-    }
-    
     /* Contenedor del Buscador (Estado por defecto con borde verde agua / menta suave) */
-    div[data-testid="stHorizontalBlock"]:has(.search-label) div[data-testid="stTextInput"],
-    div[data-testid="stTextInput"]:has(input[aria-label="Buscador"]),
-    /* Contenedor del Buscador (Estado por defecto con borde verde agua / menta suave) */
-    div[data-testid="stHorizontalBlock"]:has(.search-label) div[data-testid="stTextInput"],
-    div[data-testid="stTextInput"]:has(input[aria-label="Buscador"]),
-    div[data-testid="column"]:has(.custom-search-marker) div[data-testid="stTextInput"],
     div[data-testid="stColumn"]:has(.custom-search-marker) div[data-testid="stTextInput"] {
         margin: 0 !important;
         padding: 0 !important;
@@ -810,9 +767,6 @@ def apply_styles():
         max-width: 340px !important;
     }
     
-    div[data-testid="stHorizontalBlock"]:has(.search-label) div[data-testid="stTextInput"] div[data-baseweb="input"],
-    div[data-testid="stTextInput"]:has(input[aria-label="Buscador"]) div[data-baseweb="input"],
-    div[data-testid="column"]:has(.custom-search-marker) div[data-baseweb="input"],
     div[data-testid="stColumn"]:has(.custom-search-marker) div[data-baseweb="input"] {
         background-color: #ffffff !important;
         background: #ffffff !important;
@@ -830,25 +784,16 @@ def apply_styles():
     }
     
     /* Estado Hover del Buscador */
-    div[data-testid="stHorizontalBlock"]:has(.search-label) div[data-testid="stTextInput"] div[data-baseweb="input"]:hover,
-    div[data-testid="stTextInput"]:has(input[aria-label="Buscador"]) div[data-baseweb="input"]:hover,
-    div[data-testid="column"]:has(.custom-search-marker) div[data-baseweb="input"]:hover,
     div[data-testid="stColumn"]:has(.custom-search-marker) div[data-baseweb="input"]:hover {
         border-color: #0f9a9b !important;
     }
     
     /* Estado Focus / Activo del Buscador (Borde verde agua intenso + resplandor suave) */
-    div[data-testid="stHorizontalBlock"]:has(.search-label) div[data-testid="stTextInput"] div[data-baseweb="input"]:focus-within,
-    div[data-testid="stTextInput"]:has(input[aria-label="Buscador"]) div[data-baseweb="input"]:focus-within,
-    div[data-testid="column"]:has(.custom-search-marker) div[data-baseweb="input"]:focus-within,
     div[data-testid="stColumn"]:has(.custom-search-marker) div[data-baseweb="input"]:focus-within {
         border-color: #0f9a9b !important;
         box-shadow: 0 0 0 3px rgba(15, 154, 155, 0.18) !important;
     }
 
-    div[data-testid="stHorizontalBlock"]:has(.search-label) div[data-testid="stTextInput"] div[data-baseweb="input"] > div,
-    div[data-testid="stTextInput"]:has(input[aria-label="Buscador"]) div[data-baseweb="input"] > div,
-    div[data-testid="column"]:has(.custom-search-marker) div[data-baseweb="input"] > div,
     div[data-testid="stColumn"]:has(.custom-search-marker) div[data-baseweb="input"] > div {
         background-color: transparent !important;
         border: none !important;
@@ -859,9 +804,6 @@ def apply_styles():
     }
     
     /* Input interno con icono de lupa estilizado */
-    div[data-testid="stHorizontalBlock"]:has(.search-label) div[data-testid="stTextInput"] input,
-    div[data-testid="stTextInput"]:has(input[aria-label="Buscador"]) input,
-    div[data-testid="column"]:has(.custom-search-marker) input,
     div[data-testid="stColumn"]:has(.custom-search-marker) input {
         height: 100% !important;
         min-height: 34px !important;
@@ -885,49 +827,13 @@ def apply_styles():
         color: #0f172a !important;
     }
 
-    div[data-testid="stHorizontalBlock"]:has(.search-label) div[data-testid="stTextInput"] input:focus,
-    div[data-testid="stTextInput"]:has(input[aria-label="Buscador"]) input:focus,
-    div[data-testid="column"]:has(.custom-search-marker) input:focus,
     div[data-testid="stColumn"]:has(.custom-search-marker) input:focus {
         border: none !important;
         outline: none !important;
         box-shadow: none !important;
     }
-    
-    div[data-testid="stHorizontalBlock"]:has(.search-label) button {
-        height: 32px !important;
-        min-height: 32px !important;
-        max-height: 32px !important;
-        width: 32px !important;
-        min-width: 32px !important;
-        max-width: 32px !important;
-        box-sizing: border-box !important;
-        margin: 0 !important;
-        padding: 0 !important;
-        border-radius: 8px !important;
-    }
-    
-    .search-label {
-        display: flex;
-        align-items: center;
-        justify-content: flex-end;
-        height: 32px;
-        font-weight: 500;
-        color: #7f8fa6;
-        font-size: 0.88rem;
-        margin: 0 !important;
-        padding: 0 !important;
-        line-height: 32px !important;
-    }
-    
-    .search-label p {
-        margin: 0 !important;
-        padding: 0 !important;
-        line-height: 32px !important;
-    }
 
     /* Buscador Centrado y Resaltado Reactivo en Vivo */
-    div[data-testid="column"]:has(.custom-search-marker),
     div[data-testid="stColumn"]:has(.custom-search-marker) {
         display: flex !important;
         justify-content: center !important;
@@ -936,7 +842,6 @@ def apply_styles():
     }
 
     /* Fila de buscador + botón deshacer juntos */
-    div[data-testid="column"]:has(.custom-search-marker) div[data-testid="stHorizontalBlock"],
     div[data-testid="stColumn"]:has(.custom-search-marker) div[data-testid="stHorizontalBlock"] {
         display: flex !important;
         flex-direction: row !important;
@@ -948,18 +853,12 @@ def apply_styles():
         margin: 0 auto !important;
     }
 
-    div[data-testid="column"]:has(.custom-search-marker) div[data-testid="stHorizontalBlock"] div[data-testid="column"]:first-child,
-    div[data-testid="column"]:has(.custom-search-marker) div[data-testid="stHorizontalBlock"] div[data-testid="stColumn"]:first-child,
-    div[data-testid="stColumn"]:has(.custom-search-marker) div[data-testid="stHorizontalBlock"] div[data-testid="column"]:first-child,
     div[data-testid="stColumn"]:has(.custom-search-marker) div[data-testid="stHorizontalBlock"] div[data-testid="stColumn"]:first-child {
         flex: 1 1 auto !important;
         min-width: 0 !important;
         max-width: 340px !important;
     }
 
-    div[data-testid="column"]:has(.custom-search-marker) div[data-testid="stHorizontalBlock"] div[data-testid="column"]:last-child,
-    div[data-testid="column"]:has(.custom-search-marker) div[data-testid="stHorizontalBlock"] div[data-testid="stColumn"]:last-child,
-    div[data-testid="stColumn"]:has(.custom-search-marker) div[data-testid="stHorizontalBlock"] div[data-testid="column"]:last-child,
     div[data-testid="stColumn"]:has(.custom-search-marker) div[data-testid="stHorizontalBlock"] div[data-testid="stColumn"]:last-child {
         flex: 0 0 36px !important;
         width: 36px !important;
@@ -1001,10 +900,12 @@ def apply_styles():
         display: flex !important;
         align-items: center !important;
         justify-content: center !important;
-        transition: all 0.2s ease !important;
+        transition: background-color 150ms ease, border-color 150ms ease, transform 150ms ease, box-shadow 150ms ease !important;
     }
 
-    div[class*="st-key-btn_deshacer_ultimo_cambio"] button * {
+    div[class*="st-key-btn_deshacer_ultimo_cambio"] button p,
+    div[class*="st-key-btn_deshacer_ultimo_cambio"] button span,
+    div[class*="st-key-btn_deshacer_ultimo_cambio"] button svg {
         display: none !important;
     }
 
@@ -1022,7 +923,6 @@ def apply_styles():
         box-shadow: 0 1px 3px rgba(15, 154, 155, 0.1) !important;
     }
 
-    div[data-testid="column"]:has(.custom-search-marker) div[data-testid="stTextInput"],
     div[data-testid="stColumn"]:has(.custom-search-marker) div[data-testid="stTextInput"] {
         width: 100% !important;
         max-width: 340px !important;
@@ -1030,7 +930,6 @@ def apply_styles():
     }
 
     /* Ocultar cualquier texto placeholder en el buscador centrado */
-    div[data-testid="column"]:has(.custom-search-marker) input::placeholder,
     div[data-testid="stColumn"]:has(.custom-search-marker) input::placeholder,
     input[aria-label="Buscador"]::placeholder {
         color: transparent !important;
@@ -1062,8 +961,7 @@ def apply_styles():
 
     /* Resaltado destacado de médico coincidente con la búsqueda en tiempo real */
     button.search-highlight-active,
-    .doc-name-badge.search-highlight-active,
-    div[data-testid="stColumn"]:has(.saturday-col-marker) button.search-highlight-active {
+    .doc-name-badge.search-highlight-active {
         background-color: #e6f7f6 !important;
         background: #e6f7f6 !important;
         border: 1.5px solid #0f9a9b !important;
@@ -1076,9 +974,9 @@ def apply_styles():
         transition: background-color 150ms ease, border-color 150ms ease, color 150ms ease, box-shadow 150ms ease, transform 120ms cubic-bezier(0.23, 1, 0.32, 1) !important;
     }
 
-    button.search-highlight-active *,
     button.search-highlight-active p,
     button.search-highlight-active span,
+    button.search-highlight-active svg,
     .doc-name-badge.search-highlight-active span {
         color: #0f4c4c !important;
         font-weight: 700 !important;
@@ -1114,8 +1012,8 @@ def apply_styles():
         overflow: hidden !important;
     }
 
-    .doc-admin-card-wrap,
-    div[data-testid="stElementContainer"]:has(.doc-admin-card-wrap) {
+    .doc-admin-meta-batch,
+    .doc-admin-card-wrap {
         display: none !important;
         visibility: hidden !important;
         height: 0px !important;
@@ -1133,14 +1031,12 @@ def apply_styles():
     }
 
     /* Tarjetas de médico arrastrables en modo Administrador */
-    div[data-testid="stColumn"]:has(.saturday-col-marker) button.doc-draggable-card,
     button.doc-draggable-card {
         cursor: grab !important;
         user-select: none !important;
         -webkit-user-drag: element !important;
     }
 
-    div[data-testid="stColumn"]:has(.saturday-col-marker) button.doc-draggable-card:active,
     button.doc-draggable-card:active {
         cursor: grabbing !important;
     }
@@ -1283,15 +1179,9 @@ def apply_styles():
     
     /* 8. Botón de Encabezado de Fecha (Fondo #F0FBFB y Letra #17243D) */
     button.custom-header-btn,
-    button[data-testid*="secondary"][aria-label*="Médico"],
-    button[data-testid*="secondary"][aria-label*="Médicos"],
-    button[aria-label*="Médicos"],
-    button[aria-label*="Médico"],
-    div[class*="st-key-btn_ordenar_pub"] button,
-    div[data-testid="stColumn"]:has(.saturday-col-marker) div[class*="st-key-btn_ordenar_pub"] button,
-    div[data-testid="column"]:has(.saturday-col-marker) div[class*="st-key-btn_ordenar_pub"] button,
-    div[data-testid="stElementContainer"]:has(.date-header-marker) + div[data-testid="stElementContainer"] button,
-    div[data-testid="stElementContainer"]:has(.sat-header-pub-marker) + div[data-testid="stElementContainer"] button {
+    div[class*="st-key-popover_filtro"] button,
+    div[class*="st-key-popover_filtro"] button[aria-expanded="true"],
+    div[class*="st-key-btn_ordenar_pub"] button {
         background: #F0FBFB !important;
         background-color: #F0FBFB !important;
         color: #17243D !important;
@@ -1307,28 +1197,23 @@ def apply_styles():
         display: flex !important;
         align-items: center !important;
         justify-content: center !important;
+        position: relative !important;
         margin-bottom: 0.2rem !important;
         border-radius: 10px !important;
         min-height: 40px !important;
-        transition: all 0.2s ease !important;
+        cursor: pointer !important;
+        transition: background-color 150ms ease, border-color 150ms ease, color 150ms ease, box-shadow 150ms ease, transform 150ms ease !important;
         text-shadow: none !important;
+    }
+    div[class*="st-key-popover_filtro"] button {
+        padding: 0.5rem 1.8rem 0.5rem 0.5rem !important;
     }
     button.custom-header-btn:hover,
     button.custom-header-btn:focus,
-    button[data-testid*="secondary"][aria-label*="Médico"]:hover,
-    button[data-testid*="secondary"][aria-label*="Médicos"]:hover,
-    button[aria-label*="Médicos"]:hover,
-    button[aria-label*="Médico"]:hover,
+    div[class*="st-key-popover_filtro"] button:hover,
+    div[class*="st-key-popover_filtro"] button:focus,
     div[class*="st-key-btn_ordenar_pub"] button:hover,
-    div[class*="st-key-btn_ordenar_pub"] button:focus,
-    div[data-testid="stColumn"]:has(.saturday-col-marker) div[class*="st-key-btn_ordenar_pub"] button:hover,
-    div[data-testid="stColumn"]:has(.saturday-col-marker) div[class*="st-key-btn_ordenar_pub"] button:focus,
-    div[data-testid="column"]:has(.saturday-col-marker) div[class*="st-key-btn_ordenar_pub"] button:hover,
-    div[data-testid="column"]:has(.saturday-col-marker) div[class*="st-key-btn_ordenar_pub"] button:focus,
-    div[data-testid="stElementContainer"]:has(.date-header-marker) + div[data-testid="stElementContainer"] button:hover,
-    div[data-testid="stElementContainer"]:has(.date-header-marker) + div[data-testid="stElementContainer"] button:focus,
-    div[data-testid="stElementContainer"]:has(.sat-header-pub-marker) + div[data-testid="stElementContainer"] button:hover,
-    div[data-testid="stElementContainer"]:has(.sat-header-pub-marker) + div[data-testid="stElementContainer"] button:focus {
+    div[class*="st-key-btn_ordenar_pub"] button:focus {
         background: #e2f7f7 !important;
         background-color: #e2f7f7 !important;
         color: #17243D !important;
@@ -1337,15 +1222,8 @@ def apply_styles():
         transform: translateY(-1px) !important;
     }
     button.custom-header-btn:active,
-    button[data-testid*="secondary"][aria-label*="Médico"]:active,
-    button[data-testid*="secondary"][aria-label*="Médicos"]:active,
-    button[aria-label*="Médicos"]:active,
-    button[aria-label*="Médico"]:active,
-    div[class*="st-key-btn_ordenar_pub"] button:active,
-    div[data-testid="stColumn"]:has(.saturday-col-marker) div[class*="st-key-btn_ordenar_pub"] button:active,
-    div[data-testid="column"]:has(.saturday-col-marker) div[class*="st-key-btn_ordenar_pub"] button:active,
-    div[data-testid="stElementContainer"]:has(.date-header-marker) + div[data-testid="stElementContainer"] button:active,
-    div[data-testid="stElementContainer"]:has(.sat-header-pub-marker) + div[data-testid="stElementContainer"] button:active {
+    div[class*="st-key-popover_filtro"] button:active,
+    div[class*="st-key-btn_ordenar_pub"] button:active {
         background: #d5f2f2 !important;
         background-color: #d5f2f2 !important;
         transform: translateY(0px) !important;
@@ -1353,16 +1231,11 @@ def apply_styles():
     }
     button.custom-header-btn p, 
     button.custom-header-btn span, 
-    button.custom-header-btn *,
-    button[data-testid*="secondary"][aria-label*="Médico"] *,
-    button[data-testid*="secondary"][aria-label*="Médicos"] *,
-    button[aria-label*="Médicos"] *,
-    button[aria-label*="Médico"] *,
-    div[class*="st-key-btn_ordenar_pub"] button *,
-    div[data-testid="stColumn"]:has(.saturday-col-marker) div[class*="st-key-btn_ordenar_pub"] button *,
-    div[data-testid="column"]:has(.saturday-col-marker) div[class*="st-key-btn_ordenar_pub"] button *,
-    div[data-testid="stElementContainer"]:has(.date-header-marker) + div[data-testid="stElementContainer"] button *,
-    div[data-testid="stElementContainer"]:has(.sat-header-pub-marker) + div[data-testid="stElementContainer"] button * {
+    div[class*="st-key-popover_filtro"] button p,
+    div[class*="st-key-popover_filtro"] button span,
+    div[class*="st-key-btn_ordenar_pub"] button p,
+    div[class*="st-key-btn_ordenar_pub"] button span,
+    div[class*="st-key-btn_ordenar_pub"] button svg {
         color: #17243D !important;
         background-color: transparent !important;
         font-family: 'Outfit', sans-serif !important;
@@ -1372,8 +1245,7 @@ def apply_styles():
     }
 
     /* 9. Botón Duplicar en Modo Editor (Admin) - Borde más oscuro #0f9a9b, fondo blanco, hover #F0FBFB */
-    div[class*="st-key-btn_duplicar"] button,
-    div[data-testid="stElementContainer"]:has(.dup-btn-wrapper) + div[data-testid="stElementContainer"] button {
+    div[class*="st-key-btn_duplicar"] button {
         background: #ffffff !important;
         background-color: #ffffff !important;
         color: #17243D !important;
@@ -1386,18 +1258,18 @@ def apply_styles():
         padding: 0.22rem 0.5rem !important;
         line-height: 1.25 !important;
         text-shadow: none !important;
-        transition: all 0.2s ease !important;
+        transition: background-color 150ms ease, border-color 150ms ease, color 150ms ease, box-shadow 150ms ease, transform 150ms ease !important;
     }
-    div[class*="st-key-btn_duplicar"] button *,
-    div[data-testid="stElementContainer"]:has(.dup-btn-wrapper) + div[data-testid="stElementContainer"] button * {
+    div[class*="st-key-btn_duplicar"] button p,
+    div[class*="st-key-btn_duplicar"] button span,
+    div[class*="st-key-btn_duplicar"] button svg {
         color: #17243D !important;
         fill: #17243D !important;
         background-color: transparent !important;
         font-weight: 600 !important;
         text-shadow: none !important;
     }
-    div[class*="st-key-btn_duplicar"] button:hover,
-    div[data-testid="stElementContainer"]:has(.dup-btn-wrapper) + div[data-testid="stElementContainer"] button:hover {
+    div[class*="st-key-btn_duplicar"] button:hover {
         background: #F0FBFB !important;
         background-color: #F0FBFB !important;
         border-color: #0d8283 !important;
@@ -1405,13 +1277,13 @@ def apply_styles():
         transform: translateY(-1px) !important;
         box-shadow: 0 3px 8px rgba(15, 154, 155, 0.2) !important;
     }
-    div[class*="st-key-btn_duplicar"] button:hover *,
-    div[data-testid="stElementContainer"]:has(.dup-btn-wrapper) + div[data-testid="stElementContainer"] button:hover * {
+    div[class*="st-key-btn_duplicar"] button:hover p,
+    div[class*="st-key-btn_duplicar"] button:hover span,
+    div[class*="st-key-btn_duplicar"] button:hover svg {
         color: #17243D !important;
         fill: #17243D !important;
     }
-    div[class*="st-key-btn_duplicar"] button:active,
-    div[data-testid="stElementContainer"]:has(.dup-btn-wrapper) + div[data-testid="stElementContainer"] button:active {
+    div[class*="st-key-btn_duplicar"] button:active {
         background: #e0f4f4 !important;
         background-color: #e0f4f4 !important;
         border-color: #0a6566 !important;
@@ -1564,7 +1436,7 @@ def apply_styles():
         background-color: transparent;
         color: #546e7a;
         font-weight: 500;
-        transition: all 0.2s;
+        transition: background-color 150ms ease, color 150ms ease;
         border: none;
     }
     
@@ -1592,33 +1464,6 @@ def apply_styles():
         width: 100% !important;
     }
     
-    /* Header styling in normal page flow */
-    div[data-testid="stHorizontalBlock"]:has(.main-title) {
-        background: linear-gradient(135deg, #ffffff 0%, #f8f9fa 100%) !important;
-        border: 1px solid rgba(0,0,0,0.06) !important;
-        border-radius: 16px !important;
-        padding: 1rem 1.5rem !important;
-        margin-top: 0px !important;
-        margin-bottom: 1.5rem !important;
-        box-shadow: 0 10px 30px rgba(0,0,0,0.02) !important;
-        display: flex !important;
-        align-items: center !important;
-    }
-    
-    div[data-testid="stHorizontalBlock"]:has(.main-title) div[data-testid="stColumn"] {
-        display: flex !important;
-        align-items: center !important;
-    }
-    
-    div[data-testid="stHorizontalBlock"]:has(.main-title) div[data-testid="stColumn"]:first-of-type {
-        justify-content: center !important;
-    }
-    
-    div[data-testid="stHorizontalBlock"]:has(.main-title) div[data-testid="stColumn"]:last-of-type {
-        justify-content: flex-start !important;
-        padding-left: 0.75rem !important;
-    }
-    
     /* Make default Streamlit header completely hidden to remove Share/GitHub/Menu icons */
     [data-testid="stHeader"] {
         display: none !important;
@@ -1639,19 +1484,6 @@ def apply_styles():
         visibility: hidden !important;
     }
     
-    /* Adjust Main Title inside header */
-    .main-title {
-        font-family: 'Outfit', sans-serif !important;
-        background: linear-gradient(135deg, #0d47a1 0%, #1976d2 100%) !important;
-        -webkit-background-clip: text !important;
-        -webkit-text-fill-color: transparent !important;
-        font-size: 2.2rem !important;
-        font-weight: 800 !important;
-        margin: 0 !important;
-        padding: 0 !important;
-        line-height: 1.2 !important;
-    }
-    
     /* Adjust tabs container to push content below the header */
     .stTabs {
         margin-top: 0px !important;
@@ -1665,23 +1497,19 @@ def apply_styles():
         padding: 0 !important;
     }
 
-    /* Botón de usuario en el topbar institucional (Píldora con avatar de iniciales JJ) */
-    div[data-testid="column"]:has(.topbar-user-marker),
+    /* Botón de usuario en el topbar institucional */
     div[data-testid="stColumn"]:has(.topbar-user-marker) {
         display: flex !important;
         justify-content: flex-end !important;
         align-items: center !important;
     }
 
-    div[data-testid="column"]:has(.topbar-user-marker) div[data-testid="stPopover"],
     div[data-testid="stColumn"]:has(.topbar-user-marker) div[data-testid="stPopover"] {
         display: flex !important;
         justify-content: flex-end !important;
         align-items: center !important;
     }
 
-    div[data-testid="column"]:has(.topbar-user-marker) div[data-testid="stPopover"] button[data-testid="stPopoverButton"],
-    div[data-testid="column"]:has(.topbar-user-marker) div[data-testid="stPopover"] button,
     div[data-testid="stColumn"]:has(.topbar-user-marker) div[data-testid="stPopover"] button[data-testid="stPopoverButton"],
     div[data-testid="stColumn"]:has(.topbar-user-marker) div[data-testid="stPopover"] button {
         background-color: transparent !important;
@@ -1703,17 +1531,15 @@ def apply_styles():
         margin-bottom: 0 !important;
         margin-left: 12px !important;
         margin-right: 0 !important;
-        transition: background-color 150ms ease, border-color 150ms ease, color 150ms ease, box-shadow 150ms ease, transform 120ms cubic-bezier(0.23, 1, 0.32, 1) !important;
+        transition: background-color 150ms ease, color 150ms ease !important;
     }
 
-    div[data-testid="column"]:has(.topbar-user-marker) div[data-testid="stPopover"] button:hover,
     div[data-testid="stColumn"]:has(.topbar-user-marker) div[data-testid="stPopover"] button:hover {
         background-color: rgba(0, 0, 0, 0.04) !important;
         border: none !important;
         box-shadow: none !important;
     }
 
-    div[data-testid="column"]:has(.topbar-user-marker) div[data-testid="stPopover"] button:focus,
     div[data-testid="stColumn"]:has(.topbar-user-marker) div[data-testid="stPopover"] button:focus {
         border: none !important;
         box-shadow: none !important;
@@ -1721,7 +1547,6 @@ def apply_styles():
     }
 
     /* Icono de persona bi-person antes del texto */
-    div[data-testid="column"]:has(.topbar-user-marker) div[data-testid="stPopover"] button::before,
     div[data-testid="stColumn"]:has(.topbar-user-marker) div[data-testid="stPopover"] button::before {
         content: "\\f4da" !important;
         font-family: 'bootstrap-icons' !important;
@@ -1742,13 +1567,11 @@ def apply_styles():
         transition: color 0.15s ease !important;
     }
 
-    div[data-testid="column"]:has(.topbar-user-marker) div[data-testid="stPopover"] button:hover::before,
     div[data-testid="stColumn"]:has(.topbar-user-marker) div[data-testid="stPopover"] button:hover::before {
         color: #0369a1 !important;
     }
 
     /* Texto Conexion operativa al lado del icono de persona */
-    div[data-testid="column"]:has(.topbar-user-marker) div[data-testid="stPopover"] button p,
     div[data-testid="stColumn"]:has(.topbar-user-marker) div[data-testid="stPopover"] button p {
         display: inline-flex !important;
         align-items: center !important;
@@ -1763,14 +1586,11 @@ def apply_styles():
         transition: color 0.15s ease !important;
     }
 
-    div[data-testid="column"]:has(.topbar-user-marker) div[data-testid="stPopover"] button:hover p,
     div[data-testid="stColumn"]:has(.topbar-user-marker) div[data-testid="stPopover"] button:hover p {
         color: #0284c7 !important;
     }
 
     /* Flecha chevron hacia abajo al lado del texto */
-    div[data-testid="column"]:has(.topbar-user-marker) div[data-testid="stPopover"] button div[aria-hidden="true"],
-    div[data-testid="column"]:has(.topbar-user-marker) div[data-testid="stPopover"] button [data-testid="stIconMaterial"],
     div[data-testid="stColumn"]:has(.topbar-user-marker) div[data-testid="stPopover"] button div[aria-hidden="true"],
     div[data-testid="stColumn"]:has(.topbar-user-marker) div[data-testid="stPopover"] button [data-testid="stIconMaterial"] {
         display: inline-flex !important;
@@ -1783,53 +1603,12 @@ def apply_styles():
         transition: color 0.15s ease !important;
     }
 
-    div[data-testid="column"]:has(.topbar-user-marker) div[data-testid="stPopover"] button:hover div[aria-hidden="true"],
-    div[data-testid="column"]:has(.topbar-user-marker) div[data-testid="stPopover"] button:hover [data-testid="stIconMaterial"] {
+    div[data-testid="stColumn"]:has(.topbar-user-marker) div[data-testid="stPopover"] button:hover div[aria-hidden="true"],
+    div[data-testid="stColumn"]:has(.topbar-user-marker) div[data-testid="stPopover"] button:hover [data-testid="stIconMaterial"] {
         color: #0284c7 !important;
     }
     
-    /* Añadir icono bi-plus-square al botón Agregar Médico */
-    div[data-testid="stElementContainer"]:has(.add-doc-btn-wrapper) + div[data-testid="stElementContainer"] button p::before,
-    div.element-container:has(.add-doc-btn-wrapper) + div.element-container button p::before {
-        content: "\\f4fb"; /* bi-plus-square */
-        font-family: "bootstrap-icons";
-        margin-right: 0.4rem;
-        font-size: 1.3rem;
-        vertical-align: middle;
-        font-weight: 800;
-        color: #7e57c2; /* Color morado similar al emoji original */
-        display: inline-block;
-    }
-    
-    /* Ocultar los contenedores inyectados para que no afecten el layout y alineación */
-    div[data-testid="stElementContainer"]:has(.change-btn-wrapper),
-    div.element-container:has(.change-btn-wrapper),
-    div[data-testid="stElementContainer"]:has(.add-doc-btn-wrapper),
-    div.element-container:has(.add-doc-btn-wrapper) {
-        display: none !important;
-        height: 0 !important;
-        margin: 0 !important;
-        padding: 0 !important;
-    }
-    
-    /* Añadir icono bi-arrow-clockwise al botón Cambiar / Reemplazar */
-    div[data-testid="stElementContainer"]:has(.change-btn-wrapper) + div[data-testid="stElementContainer"] button p::before,
-    div.element-container:has(.change-btn-wrapper) + div.element-container button p::before {
-        content: "\\f130"; /* bi-arrow-clockwise */
-        font-family: "bootstrap-icons";
-        margin-right: 0.4rem;
-        font-size: 1.15rem;
-        vertical-align: middle;
-        font-weight: 800;
-        color: #0d47a1;
-        transition: transform 0.3s ease;
-        display: inline-block;
-    }
-    
-    div[data-testid="stElementContainer"]:has(.change-btn-wrapper) + div[data-testid="stElementContainer"] button:hover p::before,
-    div.element-container:has(.change-btn-wrapper) + div.element-container button:hover p::before {
-        transform: rotate(180deg);
-    }
+    /* Marcadores legacy ocultos si estuvieran presentes */
     
     /* Añadir icono SVG personalizado de calendario a las pestañas en el centro de gestión */
     div[data-testid="stExpander"] .stTabs [data-baseweb="tab"]::before {
@@ -1848,22 +1627,8 @@ def apply_styles():
         vertical-align: middle;
     }
     
-    /* Añadir icono bi-clipboard-plus al botón Duplicar Programación */
-    div[data-testid="stElementContainer"]:has(.dup-btn-wrapper) + div[data-testid="stElementContainer"] button p::before,
-    div.element-container:has(.dup-btn-wrapper) + div.element-container button p::before {
-        content: "\\f28e"; /* bi-clipboard-plus */
-        font-family: "bootstrap-icons";
-        margin-right: 0.4rem;
-        font-size: 1.15rem;
-        vertical-align: middle;
-        font-weight: 800;
-        color: #0f9a9b !important;
-        display: inline-block;
-    }
-    
     /* Ocultar el contenedor inyectado de dup-btn-wrapper */
-    div[data-testid="stElementContainer"]:has(.dup-btn-wrapper),
-    div.element-container:has(.dup-btn-wrapper) {
+    div[data-testid="stElementContainer"]:has(.dup-btn-wrapper) {
         display: none !important;
         height: 0 !important;
         margin: 0 !important;
@@ -1880,7 +1645,7 @@ def apply_styles():
         border-radius: 8px !important;
         font-weight: 600 !important;
         box-shadow: 0 2px 5px rgba(15, 154, 155, 0.22) !important;
-        transition: all 0.2s ease !important;
+        transition: background-color 150ms ease, border-color 150ms ease, box-shadow 150ms ease !important;
     }
     button[data-testid="stBaseButton-primary"]:hover,
     button[data-testid="stBaseButton-primary"]:active,
@@ -1929,7 +1694,7 @@ def apply_styles():
         align-items: center !important;
         justify-content: center !important;
         cursor: pointer !important;
-        transition: all 0.2s ease !important;
+        transition: background-color 150ms ease, border-color 150ms ease, color 150ms ease, transform 150ms ease, opacity 150ms ease !important;
         z-index: 9999 !important;
     }
 
@@ -1988,7 +1753,7 @@ def apply_styles():
         border-radius: 12px !important;
         padding: 14px 16px !important;
         cursor: pointer !important;
-        transition: all 0.2s ease !important;
+        transition: background-color 150ms ease, border-color 150ms ease, box-shadow 150ms ease !important;
         min-height: 105px !important;
         display: flex !important;
         align-items: flex-start !important;
@@ -2037,7 +1802,7 @@ def apply_styles():
         font-size: 0.95rem !important;
         padding: 0.6rem 1rem !important;
         border-radius: 8px !important;
-        transition: all 0.2s ease !important;
+        transition: background-color 150ms ease, border-color 150ms ease, color 150ms ease !important;
         letter-spacing: 0.3px !important;
     }
 
@@ -2113,88 +1878,14 @@ def apply_styles():
     /* FILTRO Y ORDEN TIPO EXCEL EN LAS COLUMNAS DE NOMBRES       */
     /* ========================================================= */
 
-    /* El propio encabezado de fecha abre el panel (clic en toda la píldora) */
-    div[data-testid="stColumn"]:has(.saturday-col-marker) button.custom-header-btn,
-    button[data-testid*="secondary"][aria-label*="Médico"],
-    button[data-testid*="secondary"][aria-label*="Médicos"],
-    button[aria-label*="Médicos"],
-    button[aria-label*="Médico"],
-    div[class*="st-key-popover_filtro"] button,
-    div[class*="st-key-popover_filtro"] button[aria-expanded="true"],
-    div[class*="st-key-btn_ordenar_pub"] button,
-    div[data-testid="stColumn"]:has(.saturday-col-marker) div[class*="st-key-btn_ordenar_pub"] button,
-    div[data-testid="column"]:has(.saturday-col-marker) div[class*="st-key-btn_ordenar_pub"] button,
-    div[data-testid="stElementContainer"]:has(.date-header-marker) + div[data-testid="stElementContainer"] button,
-    div[data-testid="stElementContainer"]:has(.sat-header-pub-marker) + div[data-testid="stElementContainer"] button {
-        background: #F0FBFB !important;
-        background-color: #F0FBFB !important;
-        color: #17243D !important;
-        border: 1.5px solid #ccebee !important;
-        border-radius: 10px !important;
-        font-family: 'Outfit', sans-serif !important;
-        font-weight: 700 !important;
-        font-size: 0.82rem !important;
-        letter-spacing: 0.2px !important;
-        padding: 0.5rem 0.75rem !important;
-        margin-bottom: 0.2rem !important;
-        text-align: center !important;
-        box-shadow: 0 2px 6px rgba(23, 36, 61, 0.05) !important;
-        width: 100% !important;
-        display: flex !important;
-        align-items: center !important;
-        justify-content: center !important;
-        position: relative !important;
-        min-height: 40px !important;
-        cursor: pointer !important;
-        transition: all 0.2s ease !important;
-    }
-
-    /* Padding con espacio a la derecha exclusivo para popover admin con icono de embudo */
-    div[class*="st-key-popover_filtro"] button {
-        padding: 0.5rem 1.8rem 0.5rem 0.5rem !important;
-    }
-
-    div[class*="st-key-popover_filtro"] button *,
-    button[data-testid*="secondary"][aria-label*="Médico"] *,
-    button[data-testid*="secondary"][aria-label*="Médicos"] *,
-    button[aria-label*="Médicos"] *,
-    button[aria-label*="Médico"] *,
-    div[class*="st-key-btn_ordenar_pub"] button *,
-    div[data-testid="stColumn"]:has(.saturday-col-marker) div[class*="st-key-btn_ordenar_pub"] button *,
-    div[data-testid="column"]:has(.saturday-col-marker) div[class*="st-key-btn_ordenar_pub"] button *,
-    div[data-testid="stElementContainer"]:has(.date-header-marker) + div[data-testid="stElementContainer"] button *,
-    div[data-testid="stElementContainer"]:has(.sat-header-pub-marker) + div[data-testid="stElementContainer"] button * {
-        color: #17243D !important;
-        font-family: 'Outfit', sans-serif !important;
-        font-weight: 700 !important;
-    }
-
     /* Ocultar chevron por defecto de stPopover en el encabezado de sábados */
     div[class*="st-key-popover_filtro"] button svg,
     div[class*="st-key-popover_filtro"] button [data-testid="stIconMaterial"] {
         display: none !important;
     }
 
-    div[class*="st-key-popover_filtro"] button:hover,
-    button[data-testid*="secondary"][aria-label*="Médico"]:hover,
-    button[data-testid*="secondary"][aria-label*="Médicos"]:hover,
-    button[aria-label*="Médicos"]:hover,
-    button[aria-label*="Médico"]:hover,
-    div[class*="st-key-btn_ordenar_pub"] button:hover,
-    div[data-testid="stColumn"]:has(.saturday-col-marker) div[class*="st-key-btn_ordenar_pub"] button:hover,
-    div[data-testid="column"]:has(.saturday-col-marker) div[class*="st-key-btn_ordenar_pub"] button:hover,
-    div[data-testid="stElementContainer"]:has(.date-header-marker) + div[data-testid="stElementContainer"] button:hover,
-    div[data-testid="stElementContainer"]:has(.sat-header-pub-marker) + div[data-testid="stElementContainer"] button:hover {
-        background: #e2f7f7 !important;
-        background-color: #e2f7f7 !important;
-        border-color: #a3e0e5 !important;
-        box-shadow: 0 4px 12px rgba(23, 36, 61, 0.1) !important;
-        transform: translateY(-1px) !important;
-    }
-
     /* ---- Tarjetas de médicos con panel adyacente (popover de turno) ---- */
-    div[class*="st-key-pop_turno"] button,
-    div[data-testid="stColumn"]:has(.saturday-col-marker) div[class*="st-key-pop_turno"] button {
+    div[class*="st-key-pop_turno"] button {
         background: #ffffff !important;
         background-color: #ffffff !important;
         color: #262730 !important;
@@ -2214,8 +1905,8 @@ def apply_styles():
         transition: background-color 150ms ease, border-color 150ms ease, color 150ms ease, box-shadow 150ms ease, transform 120ms cubic-bezier(0.23, 1, 0.32, 1) !important;
     }
 
-    div[class*="st-key-pop_turno"] button *,
-    div[data-testid="stColumn"]:has(.saturday-col-marker) div[class*="st-key-pop_turno"] button * {
+    div[class*="st-key-pop_turno"] button p,
+    div[class*="st-key-pop_turno"] button span {
         color: #262730 !important;
         background-color: transparent !important;
         font-weight: 500 !important;
@@ -2223,8 +1914,7 @@ def apply_styles():
         text-shadow: none !important;
     }
 
-    div[class*="st-key-pop_turno"] button:hover,
-    div[data-testid="stColumn"]:has(.saturday-col-marker) div[class*="st-key-pop_turno"] button:hover {
+    div[class*="st-key-pop_turno"] button:hover {
         background-color: #f8fafc !important;
         border-color: #0f9a9b !important;
         color: #0f172a !important;
@@ -2283,11 +1973,16 @@ def apply_styles():
         box-shadow: 0 2px 8px rgba(239, 68, 68, 0.18) !important;
     }
 
-    div[data-testid="stPopoverBody"] div[class*="st-key-btn_del_pop"] button *,
-    div[class*="st-key-btn_del_pop"] button *,
-    div[class*="st-key-btn_show_delete_options"] button *,
-    div[class*="st-key-btn_show_delete_options_action"] button *,
-    div[class*="st-key-btn_confirm_delete_action"] button * {
+    div[data-testid="stPopoverBody"] div[class*="st-key-btn_del_pop"] button p,
+    div[data-testid="stPopoverBody"] div[class*="st-key-btn_del_pop"] button span,
+    div[class*="st-key-btn_del_pop"] button p,
+    div[class*="st-key-btn_del_pop"] button span,
+    div[class*="st-key-btn_show_delete_options"] button p,
+    div[class*="st-key-btn_show_delete_options"] button span,
+    div[class*="st-key-btn_show_delete_options_action"] button p,
+    div[class*="st-key-btn_show_delete_options_action"] button span,
+    div[class*="st-key-btn_confirm_delete_action"] button p,
+    div[class*="st-key-btn_confirm_delete_action"] button span {
         color: #b91c1c !important;
         fill: #b91c1c !important;
     }
@@ -2317,9 +2012,12 @@ def apply_styles():
         box-shadow: 0 4px 8px rgba(15, 154, 155, 0.3) !important;
     }
 
-    div[data-testid="stPopoverBody"] div[class*="st-key-btn_save_pop"] button *,
-    div[class*="st-key-btn_save_pop"] button *,
-    div[class*="st-key-btn_save_changes_action"] button * {
+    div[data-testid="stPopoverBody"] div[class*="st-key-btn_save_pop"] button p,
+    div[data-testid="stPopoverBody"] div[class*="st-key-btn_save_pop"] button span,
+    div[class*="st-key-btn_save_pop"] button p,
+    div[class*="st-key-btn_save_pop"] button span,
+    div[class*="st-key-btn_save_changes_action"] button p,
+    div[class*="st-key-btn_save_changes_action"] button span {
         color: #ffffff !important;
         fill: #ffffff !important;
     }
@@ -2345,7 +2043,7 @@ def apply_styles():
         justify-content: center !important;
         min-height: 40px !important;
         cursor: pointer !important;
-        transition: all 0.2s ease !important;
+        transition: background-color 150ms ease, border-color 150ms ease, color 150ms ease, box-shadow 150ms ease, transform 150ms ease !important;
     }
 
     div[class*="st-key-btn_admin_sats_anteriores"] button p,
@@ -2589,30 +2287,27 @@ def apply_styles():
     }
 
     /* Buscador interno del popover de Excel compacto */
-    div[data-testid="stPopoverBody"]:has(.excel-apply-btn) div[data-testid="stTextInput"] {
+    div[data-testid="stPopoverBody"] div[data-testid="stTextInput"] {
         margin: 0.05rem 0 0.15rem 0 !important;
         padding: 0 !important;
     }
-    div[data-testid="stPopoverBody"]:has(.excel-apply-btn) div[data-testid="stTextInput"] div[data-baseweb="input"] {
+    div[data-testid="stPopoverBody"] div[data-testid="stTextInput"] div[data-baseweb="input"] {
         border: 1px solid #cbd5e1 !important;
         border-radius: 6px !important;
         background: #f8fafc !important;
         min-height: 28px !important;
         height: 28px !important;
         padding: 0 4px !important;
-        transition: all 0.2s ease !important;
-    }
-        background: #f8fafc !important;
-        transition: all 0.2s ease !important;
+        transition: border-color 150ms ease, box-shadow 150ms ease, background-color 150ms ease !important;
     }
 
-    div[data-testid="stPopoverBody"]:has(.excel-apply-btn) div[data-testid="stTextInput"] div[data-baseweb="input"]:focus-within {
+    div[data-testid="stPopoverBody"] div[data-testid="stTextInput"] div[data-baseweb="input"]:focus-within {
         border-color: #1F5FD1 !important;
         box-shadow: 0 0 0 2px rgba(31, 95, 209, 0.18) !important;
         background: #ffffff !important;
     }
 
-    div[data-testid="stPopoverBody"]:has(.excel-apply-btn) div[data-testid="stTextInput"] input {
+    div[data-testid="stPopoverBody"] div[data-testid="stTextInput"] input {
         font-size: 0.82rem !important;
         padding: 0.35rem 0.6rem !important;
         border: none !important;
@@ -2623,29 +2318,27 @@ def apply_styles():
     }
 
     /* Campo de contraseña en popover de inicio de sesión de Administrador */
-    div[class*="st-key-admin_pwd_popover"] div[data-baseweb="input"],
-    div[data-testid="stTextInput"]:has(input[type="password"]) div[data-baseweb="input"] {
+    div[class*="st-key-admin_pwd_popover"] div[data-baseweb="input"] {
         border: 1.5px solid #cbd5e1 !important;
         border-radius: 8px !important;
         background-color: #ffffff !important;
+        min-height: 36px !important;
+        height: auto !important;
         padding: 2px 4px !important;
         transition: border-color 0.2s ease, box-shadow 0.2s ease !important;
         box-shadow: none !important;
     }
 
-    div[class*="st-key-admin_pwd_popover"] div[data-baseweb="input"]:hover,
-    div[data-testid="stTextInput"]:has(input[type="password"]) div[data-baseweb="input"]:hover {
+    div[class*="st-key-admin_pwd_popover"] div[data-baseweb="input"]:hover {
         border-color: #94a3b8 !important;
     }
 
-    div[class*="st-key-admin_pwd_popover"] div[data-baseweb="input"]:focus-within,
-    div[data-testid="stTextInput"]:has(input[type="password"]) div[data-baseweb="input"]:focus-within {
+    div[class*="st-key-admin_pwd_popover"] div[data-baseweb="input"]:focus-within {
         border-color: #1F5FD1 !important;
         box-shadow: 0 0 0 3px rgba(31, 95, 209, 0.18) !important;
     }
 
-    div[class*="st-key-admin_pwd_popover"] input,
-    div[data-testid="stTextInput"]:has(input[type="password"]) input {
+    div[class*="st-key-admin_pwd_popover"] input {
         border: none !important;
         outline: none !important;
         box-shadow: none !important;
@@ -2655,18 +2348,13 @@ def apply_styles():
         padding: 6px 8px !important;
     }
 
-    div[class*="st-key-admin_pwd_popover"] button,
-    div[data-testid="stTextInput"]:has(input[type="password"]) button {
+    div[class*="st-key-admin_pwd_popover"] button {
         border: none !important;
         background: transparent !important;
         color: #64748b !important;
     }
 
     /* Casillas de verificación del menú ceñidas y compactas */
-    div[data-testid="stPopoverBody"] div[data-testid="stElementContainer"]:has(div[data-testid="stCheckbox"]) {
-        margin: 0 !important;
-        padding: 0 !important;
-    }
 
     div[data-testid="stPopoverBody"] div[data-testid="stCheckbox"] {
         padding: 0.04rem 0.1rem !important;
@@ -2708,9 +2396,6 @@ def apply_styles():
     }
 
     /* Botón "Aplicar" del popover de filtro Excel: compacto, borde azul #1F5FD1, fondo blanco, hover #1F5FD1 */
-    div[data-testid="stPopoverBody"]:has(.excel-apply-btn) div[class*="st-key-btn_aplicar"] button,
-    div[data-testid="stPopoverBody"]:has(.excel-apply-btn) button[data-testid="stBaseButton-primary"],
-    div[data-testid="stPopoverBody"] div[class*="st-key-btn_aplicar"] button,
     div[class*="st-key-btn_aplicar"] button,
     .excel-apply-btn button {
         background-color: #ffffff !important;
@@ -2727,14 +2412,13 @@ def apply_styles():
         height: 30px !important;
         width: 100% !important;
         box-shadow: 0 1px 3px rgba(31, 95, 209, 0.1) !important;
-        transition: all 0.2s ease !important;
+        transition: background-color 150ms ease, border-color 150ms ease, color 150ms ease, box-shadow 150ms ease, transform 150ms ease !important;
     }
 
-    div[data-testid="stPopoverBody"]:has(.excel-apply-btn) div[class*="st-key-btn_aplicar"] button *,
-    div[data-testid="stPopoverBody"]:has(.excel-apply-btn) button[data-testid="stBaseButton-primary"] *,
-    div[data-testid="stPopoverBody"] div[class*="st-key-btn_aplicar"] button *,
-    div[class*="st-key-btn_aplicar"] button *,
-    .excel-apply-btn button * {
+    div[class*="st-key-btn_aplicar"] button p,
+    div[class*="st-key-btn_aplicar"] button span,
+    .excel-apply-btn button p,
+    .excel-apply-btn button span {
         color: #1F5FD1 !important;
         fill: #1F5FD1 !important;
         font-weight: 600 !important;
@@ -2743,9 +2427,6 @@ def apply_styles():
         text-shadow: none !important;
     }
 
-    div[data-testid="stPopoverBody"]:has(.excel-apply-btn) div[class*="st-key-btn_aplicar"] button:hover:not(:disabled),
-    div[data-testid="stPopoverBody"]:has(.excel-apply-btn) button[data-testid="stBaseButton-primary"]:hover:not(:disabled),
-    div[data-testid="stPopoverBody"] div[class*="st-key-btn_aplicar"] button:hover:not(:disabled),
     div[class*="st-key-btn_aplicar"] button:hover:not(:disabled),
     .excel-apply-btn button:hover:not(:disabled) {
         background-color: #1F5FD1 !important;
@@ -2756,18 +2437,14 @@ def apply_styles():
         box-shadow: 0 4px 12px rgba(31, 95, 209, 0.35) !important;
     }
 
-    div[data-testid="stPopoverBody"]:has(.excel-apply-btn) div[class*="st-key-btn_aplicar"] button:hover:not(:disabled) *,
-    div[data-testid="stPopoverBody"]:has(.excel-apply-btn) button[data-testid="stBaseButton-primary"]:hover:not(:disabled) *,
-    div[data-testid="stPopoverBody"] div[class*="st-key-btn_aplicar"] button:hover:not(:disabled) *,
-    div[class*="st-key-btn_aplicar"] button:hover:not(:disabled) *,
-    .excel-apply-btn button:hover:not(:disabled) * {
+    div[class*="st-key-btn_aplicar"] button:hover:not(:disabled) p,
+    div[class*="st-key-btn_aplicar"] button:hover:not(:disabled) span,
+    .excel-apply-btn button:hover:not(:disabled) p,
+    .excel-apply-btn button:hover:not(:disabled) span {
         color: #ffffff !important;
         fill: #ffffff !important;
     }
 
-    div[data-testid="stPopoverBody"]:has(.excel-apply-btn) div[class*="st-key-btn_aplicar"] button:active:not(:disabled),
-    div[data-testid="stPopoverBody"]:has(.excel-apply-btn) button[data-testid="stBaseButton-primary"]:active:not(:disabled),
-    div[data-testid="stPopoverBody"] div[class*="st-key-btn_aplicar"] button:active:not(:disabled),
     div[class*="st-key-btn_aplicar"] button:active:not(:disabled),
     .excel-apply-btn button:active:not(:disabled) {
         background-color: #184eb0 !important;
@@ -2778,19 +2455,15 @@ def apply_styles():
         box-shadow: 0 1px 3px rgba(31, 95, 209, 0.2) !important;
     }
 
-    div[data-testid="stPopoverBody"]:has(.excel-apply-btn) div[class*="st-key-btn_aplicar"] button:active:not(:disabled) *,
-    div[data-testid="stPopoverBody"]:has(.excel-apply-btn) button[data-testid="stBaseButton-primary"]:active:not(:disabled) *,
-    div[data-testid="stPopoverBody"] div[class*="st-key-btn_aplicar"] button:active:not(:disabled) *,
-    div[class*="st-key-btn_aplicar"] button:active:not(:disabled) *,
-    .excel-apply-btn button:active:not(:disabled) * {
+    div[class*="st-key-btn_aplicar"] button:active:not(:disabled) p,
+    div[class*="st-key-btn_aplicar"] button:active:not(:disabled) span,
+    .excel-apply-btn button:active:not(:disabled) p,
+    .excel-apply-btn button:active:not(:disabled) span {
         color: #ffffff !important;
         fill: #ffffff !important;
     }
 
     /* Estado Deshabilitado del botón Aplicar cuando no hay selección */
-    div[data-testid="stPopoverBody"]:has(.excel-apply-btn) div[class*="st-key-btn_aplicar"] button:disabled,
-    div[data-testid="stPopoverBody"]:has(.excel-apply-btn) button[data-testid="stBaseButton-primary"]:disabled,
-    div[data-testid="stPopoverBody"] div[class*="st-key-btn_aplicar"] button:disabled,
     div[class*="st-key-btn_aplicar"] button:disabled,
     .excel-apply-btn button:disabled,
     .excel-apply-btn button.btn-aplicar-deshabilitado,
@@ -2807,12 +2480,12 @@ def apply_styles():
         transform: none !important;
     }
 
-    div[data-testid="stPopoverBody"]:has(.excel-apply-btn) div[class*="st-key-btn_aplicar"] button:disabled *,
-    div[data-testid="stPopoverBody"]:has(.excel-apply-btn) button[data-testid="stBaseButton-primary"]:disabled *,
-    div[data-testid="stPopoverBody"] div[class*="st-key-btn_aplicar"] button:disabled *,
-    div[class*="st-key-btn_aplicar"] button:disabled *,
-    .excel-apply-btn button:disabled *,
-    .excel-apply-btn button.btn-aplicar-deshabilitado * {
+    div[class*="st-key-btn_aplicar"] button:disabled p,
+    div[class*="st-key-btn_aplicar"] button:disabled span,
+    .excel-apply-btn button:disabled p,
+    .excel-apply-btn button:disabled span,
+    .excel-apply-btn button.btn-aplicar-deshabilitado p,
+    .excel-apply-btn button.btn-aplicar-deshabilitado span {
         color: #94a3b8 !important;
         fill: #94a3b8 !important;
     }
@@ -2834,7 +2507,6 @@ def apply_styles():
     div[data-testid="stPopoverBody"] button[data-testid*="btn_admin_iniciar_sesion"],
     button[data-testid*="btn_admin_iniciar_sesion"],
     .admin-login-btn-wrap + div button,
-    div:has(.admin-login-btn-wrap) button,
     div[class*="st-key-btn_admin_cerrar_sesion"] button,
     div[data-testid="stPopoverBody"] div[class*="st-key-btn_admin_cerrar_sesion"] button,
     button[data-testid*="btn_admin_cerrar_sesion"],
@@ -2851,25 +2523,22 @@ def apply_styles():
         font-family: 'Outfit', sans-serif !important;
         font-weight: 600 !important;
         font-size: 0.85rem !important;
-        transition: all 0.2s ease !important;
+        transition: background-color 150ms ease, border-color 150ms ease, color 150ms ease, box-shadow 150ms ease, transform 150ms ease !important;
     }
 
-    div[class*="st-key-btn_agregar_medico"] button *,
-    div[class*="st-key-btn_confirmar_drag_drop"] button *,
-    button[data-testid*="btn_confirmar_drag_drop"] *,
-    div[data-testid="stDialog"] div[class*="st-key-btn_confirmar_drag_drop"] button *,
-    div[role="dialog"] div[class*="st-key-btn_confirmar_drag_drop"] button *,
-    div[class*="st-key-btn_admin_iniciar_sesion"] button *,
-    div[data-testid="stPopoverBody"] div[class*="st-key-btn_admin_iniciar_sesion"] button *,
-    button[data-testid*="btn_admin_iniciar_sesion"] *,
-    .admin-login-btn-wrap + div button *,
-    div:has(.admin-login-btn-wrap) button *,
-    div[class*="st-key-btn_admin_cerrar_sesion"] button *,
-    div[data-testid="stPopoverBody"] div[class*="st-key-btn_admin_cerrar_sesion"] button *,
-    button[data-testid*="btn_admin_cerrar_sesion"] *,
-    div[class*="st-key-btn_admin_sincronizar_sp"] button *,
-    div[data-testid="stPopoverBody"] div[class*="st-key-btn_admin_sincronizar_sp"] button *,
-    button[data-testid*="btn_admin_sincronizar_sp"] * {
+    div[class*="st-key-btn_agregar_medico"] button p,
+    div[class*="st-key-btn_agregar_medico"] button span,
+    div[class*="st-key-btn_agregar_medico"] button svg,
+    div[class*="st-key-btn_confirmar_drag_drop"] button p,
+    div[class*="st-key-btn_confirmar_drag_drop"] button span,
+    div[class*="st-key-btn_admin_iniciar_sesion"] button p,
+    div[class*="st-key-btn_admin_iniciar_sesion"] button span,
+    .admin-login-btn-wrap + div button p,
+    .admin-login-btn-wrap + div button span,
+    div[class*="st-key-btn_admin_cerrar_sesion"] button p,
+    div[class*="st-key-btn_admin_cerrar_sesion"] button span,
+    div[class*="st-key-btn_admin_sincronizar_sp"] button p,
+    div[class*="st-key-btn_admin_sincronizar_sp"] button span {
         color: #1D88F3 !important;
         fill: #1D88F3 !important;
         background-color: transparent !important;
@@ -2888,7 +2557,6 @@ def apply_styles():
     div[data-testid="stPopoverBody"] button[data-testid*="btn_admin_iniciar_sesion"]:hover:not(:disabled),
     button[data-testid*="btn_admin_iniciar_sesion"]:hover:not(:disabled),
     .admin-login-btn-wrap + div button:hover:not(:disabled),
-    div:has(.admin-login-btn-wrap) button:hover:not(:disabled),
     div[class*="st-key-btn_admin_cerrar_sesion"] button:hover:not(:disabled),
     div[data-testid="stPopoverBody"] div[class*="st-key-btn_admin_cerrar_sesion"] button:hover:not(:disabled),
     button[data-testid*="btn_admin_cerrar_sesion"]:hover:not(:disabled),
@@ -2903,22 +2571,19 @@ def apply_styles():
         transform: translateY(-1px) !important;
     }
 
-    div[class*="st-key-btn_agregar_medico"] button:hover:not(:disabled) *,
-    div[class*="st-key-btn_confirmar_drag_drop"] button:hover:not(:disabled) *,
-    button[data-testid*="btn_confirmar_drag_drop"]:hover:not(:disabled) *,
-    div[data-testid="stDialog"] div[class*="st-key-btn_confirmar_drag_drop"] button:hover:not(:disabled) *,
-    div[role="dialog"] div[class*="st-key-btn_confirmar_drag_drop"] button:hover:not(:disabled) *,
-    div[class*="st-key-btn_admin_iniciar_sesion"] button:hover:not(:disabled) *,
-    div[data-testid="stPopoverBody"] div[class*="st-key-btn_admin_iniciar_sesion"] button:hover:not(:disabled) *,
-    button[data-testid*="btn_admin_iniciar_sesion"]:hover:not(:disabled) *,
-    .admin-login-btn-wrap + div button:hover:not(:disabled) *,
-    div:has(.admin-login-btn-wrap) button:hover:not(:disabled) *,
-    div[class*="st-key-btn_admin_cerrar_sesion"] button:hover:not(:disabled) *,
-    div[data-testid="stPopoverBody"] div[class*="st-key-btn_admin_cerrar_sesion"] button:hover:not(:disabled) *,
-    button[data-testid*="btn_admin_cerrar_sesion"]:hover:not(:disabled) *,
-    div[class*="st-key-btn_admin_sincronizar_sp"] button:hover:not(:disabled) *,
-    div[data-testid="stPopoverBody"] div[class*="st-key-btn_admin_sincronizar_sp"] button:hover:not(:disabled) *,
-    button[data-testid*="btn_admin_sincronizar_sp"]:hover:not(:disabled) * {
+    div[class*="st-key-btn_agregar_medico"] button:hover:not(:disabled) p,
+    div[class*="st-key-btn_agregar_medico"] button:hover:not(:disabled) span,
+    div[class*="st-key-btn_agregar_medico"] button:hover:not(:disabled) svg,
+    div[class*="st-key-btn_confirmar_drag_drop"] button:hover:not(:disabled) p,
+    div[class*="st-key-btn_confirmar_drag_drop"] button:hover:not(:disabled) span,
+    div[class*="st-key-btn_admin_iniciar_sesion"] button:hover:not(:disabled) p,
+    div[class*="st-key-btn_admin_iniciar_sesion"] button:hover:not(:disabled) span,
+    .admin-login-btn-wrap + div button:hover:not(:disabled) p,
+    .admin-login-btn-wrap + div button:hover:not(:disabled) span,
+    div[class*="st-key-btn_admin_cerrar_sesion"] button:hover:not(:disabled) p,
+    div[class*="st-key-btn_admin_cerrar_sesion"] button:hover:not(:disabled) span,
+    div[class*="st-key-btn_admin_sincronizar_sp"] button:hover:not(:disabled) p,
+    div[class*="st-key-btn_admin_sincronizar_sp"] button:hover:not(:disabled) span {
         color: #ffffff !important;
         fill: #ffffff !important;
     }
@@ -2948,8 +2613,6 @@ def apply_styles():
     button[data-testid*="btn_admin_iniciar_sesion"]:focus:not(:disabled),
     .admin-login-btn-wrap + div button:active:not(:disabled),
     .admin-login-btn-wrap + div button:focus:not(:disabled),
-    div:has(.admin-login-btn-wrap) button:active:not(:disabled),
-    div:has(.admin-login-btn-wrap) button:focus:not(:disabled),
     div[class*="st-key-btn_admin_cerrar_sesion"] button:active:not(:disabled),
     div[class*="st-key-btn_admin_cerrar_sesion"] button:focus:not(:disabled),
     div[data-testid="stPopoverBody"] div[class*="st-key-btn_admin_cerrar_sesion"] button:active:not(:disabled),
@@ -2970,41 +2633,26 @@ def apply_styles():
         box-shadow: 0 0 0 3px rgba(29, 136, 243, 0.25), 0 1px 3px rgba(29, 136, 243, 0.2) !important;
     }
 
-    div[class*="st-key-btn_agregar_medico"] button:active:not(:disabled) *,
-    div[class*="st-key-btn_agregar_medico"] button:focus:not(:disabled) *,
-    div[class*="st-key-btn_agregar_medico"] button:focus-visible:not(:disabled) *,
-    div[data-testid="stDialog"] div[class*="st-key-btn_agregar_medico"] button:active:not(:disabled) *,
-    div[data-testid="stDialog"] div[class*="st-key-btn_agregar_medico"] button:focus:not(:disabled) *,
-    div[class*="st-key-btn_confirmar_drag_drop"] button:active:not(:disabled) *,
-    div[class*="st-key-btn_confirmar_drag_drop"] button:focus:not(:disabled) *,
-    button[data-testid*="btn_confirmar_drag_drop"]:active:not(:disabled) *,
-    button[data-testid*="btn_confirmar_drag_drop"]:focus:not(:disabled) *,
-    div[data-testid="stDialog"] div[class*="st-key-btn_confirmar_drag_drop"] button:active:not(:disabled) *,
-    div[data-testid="stDialog"] div[class*="st-key-btn_confirmar_drag_drop"] button:focus:not(:disabled) *,
-    div[role="dialog"] div[class*="st-key-btn_confirmar_drag_drop"] button:active:not(:disabled) *,
-    div[role="dialog"] div[class*="st-key-btn_confirmar_drag_drop"] button:focus:not(:disabled) *,
-    div[class*="st-key-btn_admin_iniciar_sesion"] button:active:not(:disabled) *,
-    div[class*="st-key-btn_admin_iniciar_sesion"] button:focus:not(:disabled) *,
-    div[data-testid="stPopoverBody"] div[class*="st-key-btn_admin_iniciar_sesion"] button:active:not(:disabled) *,
-    div[data-testid="stPopoverBody"] div[class*="st-key-btn_admin_iniciar_sesion"] button:focus:not(:disabled) *,
-    button[data-testid*="btn_admin_iniciar_sesion"]:active:not(:disabled) *,
-    button[data-testid*="btn_admin_iniciar_sesion"]:focus:not(:disabled) *,
-    .admin-login-btn-wrap + div button:active:not(:disabled) *,
-    .admin-login-btn-wrap + div button:focus:not(:disabled) *,
-    div:has(.admin-login-btn-wrap) button:active:not(:disabled) *,
-    div:has(.admin-login-btn-wrap) button:focus:not(:disabled) *,
-    div[class*="st-key-btn_admin_cerrar_sesion"] button:active:not(:disabled) *,
-    div[class*="st-key-btn_admin_cerrar_sesion"] button:focus:not(:disabled) *,
-    div[data-testid="stPopoverBody"] div[class*="st-key-btn_admin_cerrar_sesion"] button:active:not(:disabled) *,
-    div[data-testid="stPopoverBody"] div[class*="st-key-btn_admin_cerrar_sesion"] button:focus:not(:disabled) *,
-    button[data-testid*="btn_admin_cerrar_sesion"]:active:not(:disabled) *,
-    button[data-testid*="btn_admin_cerrar_sesion"]:focus:not(:disabled) *,
-    div[class*="st-key-btn_admin_sincronizar_sp"] button:active:not(:disabled) *,
-    div[class*="st-key-btn_admin_sincronizar_sp"] button:focus:not(:disabled) *,
-    div[data-testid="stPopoverBody"] div[class*="st-key-btn_admin_sincronizar_sp"] button:active:not(:disabled) *,
-    div[data-testid="stPopoverBody"] div[class*="st-key-btn_admin_sincronizar_sp"] button:focus:not(:disabled) *,
-    button[data-testid*="btn_admin_sincronizar_sp"]:active:not(:disabled) *,
-    button[data-testid*="btn_admin_sincronizar_sp"]:focus:not(:disabled) * {
+    div[class*="st-key-btn_agregar_medico"] button:active:not(:disabled) p,
+    div[class*="st-key-btn_agregar_medico"] button:active:not(:disabled) span,
+    div[class*="st-key-btn_agregar_medico"] button:active:not(:disabled) svg,
+    div[class*="st-key-btn_agregar_medico"] button:focus:not(:disabled) p,
+    div[class*="st-key-btn_agregar_medico"] button:focus:not(:disabled) span,
+    div[class*="st-key-btn_agregar_medico"] button:focus:not(:disabled) svg,
+    div[class*="st-key-btn_confirmar_drag_drop"] button:active:not(:disabled) p,
+    div[class*="st-key-btn_confirmar_drag_drop"] button:active:not(:disabled) span,
+    div[class*="st-key-btn_confirmar_drag_drop"] button:focus:not(:disabled) p,
+    div[class*="st-key-btn_confirmar_drag_drop"] button:focus:not(:disabled) span,
+    div[class*="st-key-btn_admin_iniciar_sesion"] button:active:not(:disabled) p,
+    div[class*="st-key-btn_admin_iniciar_sesion"] button:active:not(:disabled) span,
+    div[class*="st-key-btn_admin_iniciar_sesion"] button:focus:not(:disabled) p,
+    div[class*="st-key-btn_admin_iniciar_sesion"] button:focus:not(:disabled) span,
+    .admin-login-btn-wrap + div button:active:not(:disabled) p,
+    .admin-login-btn-wrap + div button:active:not(:disabled) span,
+    div[class*="st-key-btn_admin_cerrar_sesion"] button:active:not(:disabled) p,
+    div[class*="st-key-btn_admin_cerrar_sesion"] button:active:not(:disabled) span,
+    div[class*="st-key-btn_admin_sincronizar_sp"] button:active:not(:disabled) p,
+    div[class*="st-key-btn_admin_sincronizar_sp"] button:active:not(:disabled) span {
         color: #ffffff !important;
         fill: #ffffff !important;
     }
@@ -3023,8 +2671,8 @@ def apply_styles():
         box-shadow: none !important;
         transform: none !important;
     }
-    div[class*="st-key-btn_confirmar_drag_drop"] button:disabled *,
-    button[data-testid*="btn_confirmar_drag_drop"]:disabled * {
+    div[class*="st-key-btn_confirmar_drag_drop"] button:disabled p,
+    div[class*="st-key-btn_confirmar_drag_drop"] button:disabled span {
         color: #94a3b8 !important;
         fill: #94a3b8 !important;
     }
@@ -3049,15 +2697,13 @@ def apply_styles():
         font-family: 'Outfit', sans-serif !important;
         font-weight: 600 !important;
         font-size: 0.85rem !important;
-        transition: all 0.2s ease !important;
+        transition: background-color 150ms ease, border-color 150ms ease, color 150ms ease, box-shadow 150ms ease, transform 150ms ease !important;
     }
 
-    div[class*="st-key-btn_cancelar_drag_drop"] button *,
-    button[data-testid*="btn_cancelar_drag_drop"] *,
-    div[data-testid="stDialog"] div[class*="st-key-btn_cancelar_drag_drop"] button *,
-    div[role="dialog"] div[class*="st-key-btn_cancelar_drag_drop"] button *,
-    div[class*="st-key-btn_cancel_delete_action"] button *,
-    button[data-testid*="btn_cancel_delete_action"] * {
+    div[class*="st-key-btn_cancelar_drag_drop"] button p,
+    div[class*="st-key-btn_cancelar_drag_drop"] button span,
+    div[class*="st-key-btn_cancel_delete_action"] button p,
+    div[class*="st-key-btn_cancel_delete_action"] button span {
         color: #ef4444 !important;
         fill: #ef4444 !important;
         background-color: transparent !important;
@@ -3079,12 +2725,10 @@ def apply_styles():
         transform: translateY(-1px) !important;
     }
 
-    div[class*="st-key-btn_cancelar_drag_drop"] button:hover:not(:disabled) *,
-    button[data-testid*="btn_cancelar_drag_drop"]:hover:not(:disabled) *,
-    div[data-testid="stDialog"] div[class*="st-key-btn_cancelar_drag_drop"] button:hover:not(:disabled) *,
-    div[role="dialog"] div[class*="st-key-btn_cancelar_drag_drop"] button:hover:not(:disabled) *,
-    div[class*="st-key-btn_cancel_delete_action"] button:hover:not(:disabled) *,
-    button[data-testid*="btn_cancel_delete_action"]:hover:not(:disabled) * {
+    div[class*="st-key-btn_cancelar_drag_drop"] button:hover:not(:disabled) p,
+    div[class*="st-key-btn_cancelar_drag_drop"] button:hover:not(:disabled) span,
+    div[class*="st-key-btn_cancel_delete_action"] button:hover:not(:disabled) p,
+    div[class*="st-key-btn_cancel_delete_action"] button:hover:not(:disabled) span {
         color: #ffffff !important;
         fill: #ffffff !important;
     }
@@ -3102,62 +2746,17 @@ def apply_styles():
         box-shadow: 0 1px 3px rgba(239, 68, 68, 0.2) !important;
     }
 
-    div[class*="st-key-btn_cancelar_drag_drop"] button:active:not(:disabled) *,
-    button[data-testid*="btn_cancelar_drag_drop"]:active:not(:disabled) *,
-    div[data-testid="stDialog"] div[class*="st-key-btn_cancelar_drag_drop"] button:active:not(:disabled) *,
-    div[role="dialog"] div[class*="st-key-btn_cancelar_drag_drop"] button:active:not(:disabled) *,
-    div[class*="st-key-btn_cancel_delete_action"] button:active:not(:disabled) *,
-    button[data-testid*="btn_cancel_delete_action"]:active:not(:disabled) * {
+    div[class*="st-key-btn_cancelar_drag_drop"] button:active:not(:disabled) p,
+    div[class*="st-key-btn_cancelar_drag_drop"] button:active:not(:disabled) span,
+    div[class*="st-key-btn_cancel_delete_action"] button:active:not(:disabled) p,
+    div[class*="st-key-btn_cancel_delete_action"] button:active:not(:disabled) span {
         color: #ffffff !important;
         fill: #ffffff !important;
     }
 
-    /* ========================================================= */
-    /* ENCABEZADOS DE SÁBADOS: COLOR UNIFICADO #F0FBFB            */
-    /* ========================================================= */
-    div[data-testid="stColumn"]:has(.saturday-col-marker) div[class*="st-key-popover_filtro"] button,
-    div[data-testid="column"]:has(.saturday-col-marker) div[class*="st-key-popover_filtro"] button,
-    div[data-testid="stColumn"]:has(.saturday-col-marker) div[class*="st-key-btn_ordenar_pub"] button,
-    div[data-testid="column"]:has(.saturday-col-marker) div[class*="st-key-btn_ordenar_pub"] button,
-    div[data-testid="stElementContainer"]:has(.admin-filter-header-marker) + div[data-testid="stElementContainer"] button,
-    div[data-testid="stElementContainer"]:has(.sat-header-pub-marker) + div[data-testid="stElementContainer"] button,
-    div[data-testid="stElementContainer"]:has(.date-header-marker) + div[data-testid="stElementContainer"] button,
-    div[class*="st-key-popover_filtro"] button,
-    div[class*="st-key-btn_ordenar_pub"] button {
-        background: #F0FBFB !important;
-        background-color: #F0FBFB !important;
-        color: #17243D !important;
-        border: 1.5px solid #ccebee !important;
-        box-shadow: 0 2px 6px rgba(23, 36, 61, 0.05) !important;
-    }
+    /* Eliminado duplicado de encabezados: unificado arriba */
 
-    div[data-testid="stColumn"]:has(.saturday-col-marker) div[class*="st-key-popover_filtro"] button *,
-    div[data-testid="column"]:has(.saturday-col-marker) div[class*="st-key-popover_filtro"] button *,
-    div[data-testid="stColumn"]:has(.saturday-col-marker) div[class*="st-key-btn_ordenar_pub"] button *,
-    div[data-testid="column"]:has(.saturday-col-marker) div[class*="st-key-btn_ordenar_pub"] button *,
-    div[data-testid="stElementContainer"]:has(.admin-filter-header-marker) + div[data-testid="stElementContainer"] button *,
-    div[data-testid="stElementContainer"]:has(.sat-header-pub-marker) + div[data-testid="stElementContainer"] button *,
-    div[data-testid="stElementContainer"]:has(.date-header-marker) + div[data-testid="stElementContainer"] button *,
-    div[class*="st-key-popover_filtro"] button *,
-    div[class*="st-key-btn_ordenar_pub"] button * {
-        color: #17243D !important;
-        font-family: 'Outfit', sans-serif !important;
-        font-weight: 700 !important;
-    }
-
-    div[data-testid="stColumn"]:has(.saturday-col-marker) div[class*="st-key-popover_filtro"] button:hover,
-    div[data-testid="column"]:has(.saturday-col-marker) div[class*="st-key-popover_filtro"] button:hover,
-    div[data-testid="stElementContainer"]:has(.admin-filter-header-marker) + div[data-testid="stElementContainer"] button:hover,
-    div[data-testid="stElementContainer"]:has(.date-header-marker) + div[data-testid="stElementContainer"] button:hover,
-    div[class*="st-key-popover_filtro"] button:hover,
-    div[class*="st-key-btn_ordenar_pub"] button:hover {
-        background: #e2f6f7 !important;
-        background-color: #e2f6f7 !important;
-        border-color: #0f9a9b !important;
-    }
-
-    div[class*="st-key-popover_filtro"] button::after,
-    div[data-testid="stElementContainer"]:has(.admin-filter-header-marker) + div[data-testid="stElementContainer"] button::after {
+    div[class*="st-key-popover_filtro"] button::after {
         content: "" !important;
         position: absolute !important;
         right: 10px !important;
@@ -3524,7 +3123,9 @@ def apply_styles():
         display: inline-block !important;
     }
 
-    /* Entrada GPU amigable y orgánica para modales, backdrop y popovers */
+    @keyframes spinPill { from { transform: rotate(0deg); } to { transform: rotate(360deg); } }
+
+    /* Entrada GPU amigable y rápida para modales, backdrop y popovers */
     @keyframes dialogBackdropEnter {
         from {
             opacity: 0;
@@ -3537,7 +3138,7 @@ def apply_styles():
     @keyframes dialogEnterSmooth {
         from {
             opacity: 0;
-            transform: scale(0.96) translateY(8px);
+            transform: scale(0.97) translateY(6px);
         }
         to {
             opacity: 1;
@@ -3563,24 +3164,25 @@ def apply_styles():
 
     div[data-testid="stModalBackdrop"],
     div[data-baseweb="modal-backdrop"] {
-        animation: dialogBackdropEnter 240ms cubic-bezier(0.23, 1, 0.32, 1) both !important;
+        animation: dialogBackdropEnter 100ms cubic-bezier(0.23, 1, 0.32, 1) both !important;
+        z-index: 999998 !important;
     }
 
     div[data-baseweb="modal"] div[role="dialog"],
     div[data-testid="stDialog"] {
         transform-origin: center center !important;
-        animation: dialogEnterSmooth 260ms cubic-bezier(0.23, 1, 0.32, 1) both !important;
-        will-change: transform, opacity;
+        animation: dialogEnterSmooth 120ms cubic-bezier(0.23, 1, 0.32, 1) both !important;
     }
 
     /* Bloquear cualquier animación en stPopoverBody para no pisar el translate() de FloatingUI */
     div[data-testid="stPopoverBody"] {
         animation: none !important;
+        z-index: 1000 !important;
     }
 
     div[data-testid="stPopoverBody"] > div {
         transform-origin: top right !important;
-        animation: popoverContentEnter 170ms cubic-bezier(0.23, 1, 0.32, 1) both !important;
+        animation: popoverContentEnter 120ms cubic-bezier(0.23, 1, 0.32, 1) both !important;
     }
 
     div[data-testid="stDialog"] div[data-testid="stButton"] button,
@@ -3610,14 +3212,7 @@ def apply_styles():
         }
     }
 
-    /* Evitar que un popover abierto se interponga sobre un diálogo modal */
-    :root:has([data-testid="stDialog"]) div[data-testid="stPopoverBody"],
-    body:has([data-testid="stDialog"]) div[data-testid="stPopoverBody"],
-    body:has(div[data-baseweb="modal"]) div[data-testid="stPopoverBody"] {
-        display: none !important;
-        visibility: hidden !important;
-        pointer-events: none !important;
-    }
+    /* Jerarquía de apilamiento limpia sin selectores globales en raíz */
     [data-testid="stDialog"],
     div[data-baseweb="modal"] {
         z-index: 999999 !important;

@@ -103,6 +103,8 @@ if 'excel_path' not in st.session_state:
 def cargar_datos_app(reload_personal=False):
     """Carga y sincroniza los turnos y el directorio de supernumerarios."""
     try:
+        if callable(getattr(dp, "prefetch_sharepoint_inicial", None)):
+            dp.prefetch_sharepoint_inicial(st.session_state.excel_path)
         df_shifts, errors = dp.load_data(st.session_state.excel_path)
         st.session_state.shifts_df = df_shifts
         st.session_state.errors = errors

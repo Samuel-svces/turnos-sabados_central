@@ -327,6 +327,78 @@ class TestUiOptimizaciones(unittest.TestCase):
             mod._USV_MOD_MTIME = cur_mtime
             self.assertTrue(callable(getattr(mod, 'inyectar_scripts_globales', None)))
 
+    def test_09_duplicacion_asincrona_y_prefetch_paralelo(self):
+        sat_orig = datetime.date(2026, 12, 5)
+        sat_dest = datetime.date(2026, 12, 19)
+        to_delete = [{'sheet': 'SABADOS 2026', 'doctor': 'CARLOS DIAZ', 'row': 10, 'col': 2}]
+        to_add = [{'doctor': 'ANA RUIZ', 'observation': 'Obs', 'classification': 'Secuencia Normal'}]
+
+        with patch.object(dp, 'enqueue_modifications_async', return_value=True) as mock_enq, \
+             patch.object(dp, 'save_modifications_batch') as mock_sync:
+            ok = dp.duplicate_schedule_batch('mock.xlsx', 'SABADOS 2026', sat_dest, to_delete, to_add, async_mode=True)
+            self.assertTrue(ok)
+            mock_enq.assert_called_once()
+            mock_sync.assert_not_called()
+
+        self.assertTrue(dp._is_temp_or_test_excel(r'C:\Users\test\AppData\Local\Temp\test_foo.xlsx'))
+        self.assertFalse(dp._is_temp_or_test_excel(None))
+
+        dp._PREFETCHED_MODS_ITEMS = None
+        with patch.object(dp, '_use_sharepoint', return_value=True), \
+             patch.object(gc, 'is_sharepoint_configured', return_value=True), \
+             patch.object(gc, '_get_access_token', return_value='tok'), \
+             patch.object(dp, '_sync_consolidado_excel_cache', return_value=None) as m_ex, \
+             patch.object(gc, 'get_sharepoint_list_items', return_value=[{'id': 'pf'}]) as m_mods:
+            dp.prefetch_sharepoint_inicial(None)
+            m_ex.assert_called_once_with(False)
+            m_mods.assert_called_once_with(dp._KEY_SABADOS)
+            self.assertEqual(dp._PREFETCHED_MODS_ITEMS, [{'id': 'pf'}])
+        dp._PREFETCHED_MODS_ITEMS = None
+
+    def test_10_sin_cuellos_css_y_batched_cards_cuadricula(self):
+        with open(os.path.join(PROJECT_DIR, 'estilos', 'styles.py'), 'r', encoding='utf-8') as f:
+            cod_s = f.read()
+        self.assertNotIn(':root:has(', cod_s)
+        self.assertNotIn('body:has(', cod_s)
+        self.assertNotIn('div:has(.admin-login-btn-wrap)', cod_s)
+        self.assertNotIn('.search-label', cod_s)
+        self.assertEqual(cod_s.count('transition: all'), 0)
+        self.assertLess(cod_s.count(':has('), 100)
+
+        with open(os.path.join(PROJECT_DIR, 'componentes', 'cuadricula_turnos.py'), 'r', encoding='utf-8') as f:
+            cod_c = f.read()
+        self.assertNotIn('<style>', cod_c)
+        self.assertIn('doc-admin-meta-batch', cod_c)
+        self.assertIn("data-key='{pop_turn_key}'", cod_c)
+        self.assertIn('async_mode=True', cod_c)
+
+        with open(os.path.join(PROJECT_DIR, 'componentes', 'buscador.py'), 'r', encoding='utf-8') as f:
+            cod_b = f.read()
+        self.assertIn('resolverBotonesTarjetasAdmin', cod_b)
+        self.assertNotIn('@keyframes spinPill', cod_b)
+
+    def test_11_proyeccion_select_sharepoint_y_respaldo_400(self):
+        resp_400 = MagicMock(status_code=400, text='Bad Request $select')
+        resp_200 = MagicMock(status_code=200)
+        resp_200.json.return_value = {
+            'value': [{'id': '1', 'createdDateTime': '2026-12-01T00:00:00Z', 'fields': {'Title': '2026-12-05', 'NEW_NAME': 'ANA'}}]
+        }
+        mock_sess = MagicMock()
+        mock_sess.get.side_effect = [resp_400, resp_200]
+        with patch.object(gc, '_get_list_id', return_value='list-1'), \
+             patch.object(gc, 'SHAREPOINT_SITE_ID', 'site-1'), \
+             patch.object(gc, '_get_access_token', return_value='tok'), \
+             patch.object(gc, '_get_session', return_value=mock_sess):
+            items = gc.get_sharepoint_list_items('modificaciones_sabados')
+        self.assertEqual(len(items), 1)
+        self.assertEqual(items[0]['NEW_NAME'], 'ANA')
+        self.assertEqual(items[0]['_item_id'], '1')
+        self.assertEqual(mock_sess.get.call_count, 2)
+        first_url = mock_sess.get.call_args_list[0][0][0]
+        second_url = mock_sess.get.call_args_list[1][0][0]
+        self.assertIn('$select=', first_url)
+        self.assertNotIn('$select=', second_url)
+
 
 if __name__ == '__main__':
     unittest.main()

@@ -371,47 +371,82 @@ def inyectar_scripts_globales():
         return txt === "Filtrar" || txt === "Todos" || txt === "Ninguno" || txt === "Limpiar filtro" || txt === "Aplicar" || txt.startsWith("Ordenar") || txt.startsWith("Borrar filtro");
     }
 
+    function resolverBotonesTarjetasAdmin(col) {
+        const wraps = col.querySelectorAll('.doc-admin-card-wrap');
+        const pairs = [];
+        const wrapByKey = {};
+        let hasKeys = false;
+        wraps.forEach(w => {
+            const k = w.getAttribute('data-key');
+            if (k) {
+                wrapByKey[k] = w;
+                hasKeys = true;
+            }
+        });
+        if (hasKeys) {
+            const btnContainers = col.querySelectorAll('div[class*="st-key-pop_turno_"]');
+            btnContainers.forEach(cont => {
+                const match = (cont.className || '').match(/st-key-(pop_turno_[^\s]+)/);
+                if (!match) return;
+                const wrap = wrapByKey[match[1]];
+                const btn = cont.querySelector('button');
+                if (wrap && btn) {
+                    pairs.push({ wrap, container: cont, btn, key: match[1] });
+                }
+            });
+            if (pairs.length > 0) return pairs;
+        }
+        // Respaldo si las tarjetas fueron emitidas una a una junto al botón
+        wraps.forEach(wrap => {
+            const container = wrap.closest('div[data-testid="stElementContainer"]');
+            if (!container) return;
+            let nextContainer = container.nextElementSibling;
+            if (nextContainer && !nextContainer.querySelector('button') && !nextContainer.querySelector('.doc-admin-card-wrap') && nextContainer.nextElementSibling) {
+                nextContainer = nextContainer.nextElementSibling;
+            }
+            const btn = nextContainer ? nextContainer.querySelector('button') : null;
+            if (btn) {
+                pairs.push({ wrap, container: nextContainer, btn, key: wrap.getAttribute('data-key') || '' });
+            }
+        });
+        return pairs;
+    }
+
     function aplicarResaltadoEnVivo(termino) {
         const parentDoc = window.parent.document;
         const cleanTerm = normalizarTexto(termino);
         
-        // Columnas de sábados
-        const cols = parentDoc.querySelectorAll('div[data-testid="stColumn"]:has(.saturday-col-marker), div[data-testid="column"]:has(.saturday-col-marker)');
+        // Columnas de sábados resueltas por marcador sin :has() global
+        const colMarkers = parentDoc.querySelectorAll('.saturday-col-marker');
+        const cols = [];
+        colMarkers.forEach(m => {
+            const c = m.closest('div[data-testid="stColumn"], div[data-testid="column"]');
+            if (c && !cols.includes(c)) cols.push(c);
+        });
 
         cols.forEach(col => {
-            // MODO ADMINISTRADOR: Filtrado de tarjetas de turno a través de metadatos rápidos
-            const cardWraps = col.querySelectorAll('.doc-admin-card-wrap');
-            cardWraps.forEach(wrap => {
+            // MODO ADMINISTRADOR: Filtrado de tarjetas de turno emparejadas por clave única
+            const pairs = resolverBotonesTarjetasAdmin(col);
+            pairs.forEach(({ wrap, container: cardContainer, btn }) => {
                 const docName = normalizarTexto(wrap.getAttribute('data-doc') || '');
-                const metaContainer = wrap.closest('div[data-testid="stElementContainer"]') || wrap.parentElement;
-                let cardContainer = metaContainer ? metaContainer.nextElementSibling : null;
-                if (cardContainer && !cardContainer.querySelector('button') && cardContainer.nextElementSibling) {
-                    cardContainer = cardContainer.nextElementSibling;
-                }
-                if (!cardContainer) return;
-                const btn = cardContainer.querySelector('button');
 
                 if (!cleanTerm) {
                     cardContainer.classList.remove('search-card-hidden');
                     cardContainer.style.removeProperty('display');
-                    if (btn) btn.classList.remove('search-highlight-active', 'search-dimmed');
+                    btn.classList.remove('search-highlight-active', 'search-dimmed');
                     return;
                 }
 
                 if (docName.includes(cleanTerm)) {
                     cardContainer.classList.remove('search-card-hidden');
                     cardContainer.style.removeProperty('display');
-                    if (btn) {
-                        btn.classList.remove('search-dimmed');
-                        btn.classList.add('search-highlight-active');
-                    }
+                    btn.classList.remove('search-dimmed');
+                    btn.classList.add('search-highlight-active');
                 } else {
                     cardContainer.classList.add('search-card-hidden');
                     cardContainer.style.setProperty('display', 'none', 'important');
-                    if (btn) {
-                        btn.classList.remove('search-highlight-active');
-                        btn.classList.add('search-dimmed');
-                    }
+                    btn.classList.remove('search-highlight-active');
+                    btn.classList.add('search-dimmed');
                 }
             });
 
@@ -607,9 +642,6 @@ def inyectar_scripts_globales():
                     <path d="M12 2a10 10 0 0 1 10 10"></path>
                 </svg>
                 <span class="pill-msg-text"></span>
-                <style>
-                    @keyframes spinPill { from { transform: rotate(0deg); } to { transform: rotate(360deg); } }
-                </style>
             `;
             parentDoc.body.appendChild(pill);
         }
@@ -961,18 +993,12 @@ def inyectar_scripts_globales():
         let currentDropCol = null;
 
         colMarkers.forEach(col => {
-            // 1. Configurar botones de médicos como arrastrables
-            const wraps = col.querySelectorAll('.doc-admin-card-wrap');
-            wraps.forEach(wrap => {
-                const container = wrap.closest('div[data-testid="stElementContainer"]');
-                if (!container) return;
-                let nextContainer = container.nextElementSibling;
-                if (nextContainer && !nextContainer.querySelector('button') && !nextContainer.querySelector('.doc-admin-card-wrap') && nextContainer.nextElementSibling) {
-                    nextContainer = nextContainer.nextElementSibling;
+            // 1. Configurar botones de médicos como arrastrables (con cortocircuito O(1) para tarjetas ya vinculadas)
+            const pairs = resolverBotonesTarjetasAdmin(col);
+            pairs.forEach(({ wrap, btn }) => {
+                if (btn.dataset.dragInitialized === "true" && btn.getAttribute('draggable') === 'true' && btn.classList.contains('doc-draggable-card')) {
+                    return;
                 }
-                const btn = nextContainer ? nextContainer.querySelector('button') : null;
-                if (!btn) return;
-
                 if (btn.getAttribute('draggable') !== 'true') {
                     btn.setAttribute('draggable', 'true');
                 }
@@ -1002,9 +1028,19 @@ def inyectar_scripts_globales():
 
                     // Leer metadatos en vivo desde el DOM actual (evita cierres obsoletos si React reordenó tarjetas)
                     const liveBtnCont = btn.closest('div[data-testid="stElementContainer"]');
-                    const livePrevCont = liveBtnCont ? liveBtnCont.previousElementSibling : null;
-                    const liveWrap = (livePrevCont ? livePrevCont.querySelector('.doc-admin-card-wrap') : null) || wrap;
                     const liveCol = btn.closest('div[data-testid="stColumn"], div[data-testid="column"]');
+                    let liveWrap = null;
+                    if (liveBtnCont && liveCol) {
+                        const keyMatch = (liveBtnCont.className || '').match(/st-key-(pop_turno_[^\s]+)/);
+                        if (keyMatch) {
+                            liveWrap = liveCol.querySelector('.doc-admin-card-wrap[data-key="' + keyMatch[1] + '"]');
+                        }
+                    }
+                    if (!liveWrap && liveBtnCont) {
+                        const livePrevCont = liveBtnCont.previousElementSibling;
+                        liveWrap = livePrevCont ? livePrevCont.querySelector('.doc-admin-card-wrap') : null;
+                    }
+                    liveWrap = liveWrap || wrap;
                     const liveColMarker = liveCol ? liveCol.querySelector('.saturday-col-marker') : null;
                     const liveColDate = liveColMarker ? liveColMarker.getAttribute('data-sat-date') : null;
 
@@ -1362,16 +1398,6 @@ def inyectar_scripts_globales():
             const target = e.target;
             if (!target) return;
 
-            // Feedback instantáneo al abrir Agregar Médico o Eliminar Turno
-            if (target.closest('div[class*="st-key-btn_agregar_medico_"] button, button[data-testid*="btn_agregar_medico_"]')) {
-                mostrarIndicadorCargaPanel('Abriendo panel de asignación...');
-                return;
-            }
-            if (target.closest('div[class*="st-key-btn_del_pop_"] button, button[data-testid*="btn_del_pop_"]')) {
-                mostrarIndicadorCargaPanel('Abriendo panel de eliminación...');
-                return;
-            }
-
             // 1. Iniciar sesión administrador
             if (target.closest('div[class*="st-key-btn_admin_iniciar_sesion"] button, button[data-testid*="btn_admin_iniciar_sesion"]')) {
                 activarSkeletonCarga();
@@ -1500,9 +1526,9 @@ def inyectar_scripts_globales():
                     )) {
                         foundPopover = true;
                     }
-                    if (!foundGridUpdate && (
-                        (n.matches && (n.matches('.doc-admin-card-wrap, .saturday-col-marker, .doc-btn-wrap, .custom-search-marker, [class*="st-key-pop_turno_"], [data-testid="stColumn"]'))) ||
-                        (n.querySelector && (n.querySelector('.doc-admin-card-wrap, .saturday-col-marker, .doc-btn-wrap, [class*="st-key-pop_turno_"]')))
+                    if (!foundGridUpdate && !(n.closest && n.closest('[data-testid="stDialog"]')) && (
+                        (n.matches && (n.matches('.doc-admin-meta-batch, .doc-admin-card-wrap, .saturday-col-marker, .doc-btn-wrap, .custom-search-marker, [class*="st-key-pop_turno_"], [data-testid="stColumn"]'))) ||
+                        (n.querySelector && (n.querySelector('.doc-admin-meta-batch, .doc-admin-card-wrap, .saturday-col-marker, .doc-btn-wrap, [class*="st-key-pop_turno_"]')))
                     )) {
                         foundGridUpdate = true;
                     }

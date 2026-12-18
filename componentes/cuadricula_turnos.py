@@ -738,16 +738,23 @@ def renderizar_cuadricula(df_shifts: pd.DataFrame, df_super: pd.DataFrame, searc
         if not prev_slice.empty:
             shifts_by_date = dict(tuple(prev_slice.groupby('Date')))
     
-    # Pre-cálculo de observaciones personales para acceso O(1) ultra rápido (optimización de renderizado)
+    # Pre-cálculo de observaciones personales cacheado en sesión para acceso O(1) ultra rápido
     super_obs_dict = {}
     if isinstance(df_super, pd.DataFrame) and not df_super.empty:
-        col_n = 'NOMBRES Y APELLIDOS' if 'NOMBRES Y APELLIDOS' in df_super.columns else ('Profesional' if 'Profesional' in df_super.columns else None)
-        col_o = 'OBSERVACIONES' if 'OBSERVACIONES' in df_super.columns else ('Observaciones' if 'Observaciones' in df_super.columns else None)
-        if col_n and col_o:
-            super_obs_dict = {
-                str(n).strip().upper(): ("" if pd.isna(o) else str(o).strip())
-                for n, o in zip(df_super[col_n].tolist(), df_super[col_o].tolist())
-            }
+        obs_cache_key = (id(df_super), len(df_super))
+        if st.session_state.get("_super_obs_cache_key") == obs_cache_key:
+            super_obs_dict = st.session_state.get("_super_obs_cache_val", {})
+        else:
+            col_n = 'NOMBRES Y APELLIDOS' if 'NOMBRES Y APELLIDOS' in df_super.columns else ('Profesional' if 'Profesional' in df_super.columns else None)
+            col_o = 'OBSERVACIONES' if 'OBSERVACIONES' in df_super.columns else ('Observaciones' if 'Observaciones' in df_super.columns else None)
+            if col_n and col_o:
+                super_obs_dict = {
+                    str(n).strip().upper(): ("" if pd.isna(o) else str(o).strip())
+                    for n, o in zip(df_super[col_n].tolist(), df_super[col_o].tolist())
+                }
+            st.session_state["_super_obs_cache_df_ref"] = df_super
+            st.session_state["_super_obs_cache_key"] = obs_cache_key
+            st.session_state["_super_obs_cache_val"] = super_obs_dict
 
     if search_query:
         # 1. Buscar en TODOS los turnos (df_shifts)
@@ -786,30 +793,8 @@ def renderizar_cuadricula(df_shifts: pd.DataFrame, df_super: pd.DataFrame, searc
                     print("Error deserializando drag drop payload:", e_json)
                 st.session_state["bridge_drag_drop_payload"] = ""
 
-        # Puente reactivo oculto fuera de pantalla para Drag & Drop (sin display:none para que React procese eventos)
-        st.markdown("""
-        <style>
-        div[class*="st-key-bridge_drag_drop_payload"],
-        div[class*="st-key-btn_trigger_drag_drop"],
-        div[data-testid="stElementContainer"]:has(div[class*="st-key-bridge_drag_drop_payload"]),
-        div[data-testid="stElementContainer"]:has(div[class*="st-key-btn_trigger_drag_drop"]),
-        .drag-drop-bridge-container {
-            position: fixed !important;
-            left: -9999px !important;
-            top: -9999px !important;
-            width: 1px !important;
-            height: 1px !important;
-            min-height: 0px !important;
-            max-height: 1px !important;
-            margin: 0 !important;
-            padding: 0 !important;
-            pointer-events: none !important;
-            opacity: 0 !important;
-            overflow: hidden !important;
-        }
-        </style>
-        <div class='drag-drop-bridge-container'></div>
-        """, unsafe_allow_html=True)
+        # Puente reactivo oculto fuera de pantalla para Drag & Drop (estilos globales en estilos/styles.py)
+        st.markdown("<div class='drag-drop-bridge-container'></div>", unsafe_allow_html=True)
         st.text_input(
             "dd_bridge_input",
             key="bridge_drag_drop_payload",
@@ -851,15 +836,21 @@ def renderizar_cuadricula(df_shifts: pd.DataFrame, df_super: pd.DataFrame, searc
         st.markdown("<div class='columns-card-marker'></div>", unsafe_allow_html=True)
         st.markdown("<div class='calendar-grid'>", unsafe_allow_html=True)
         cols = st.columns(len(saturdays))
+        def _esc_attr(v):
+            return str(v or '').replace('&', '&amp;').replace('"', '&quot;').replace("'", '&#39;').replace('<', '&lt;').replace('>', '&gt;')
+
         for idx, sat_date in enumerate(saturdays):
             with cols[idx]:
                 date_shifts_all = month_shifts_by_date.get(sat_date, pd.DataFrame())
                 num_doctors_all = len(date_shifts_all)
-                doc_counts = date_shifts_all['Supernumerary'].value_counts() if not date_shifts_all.empty else pd.Series()
+                doc_counts = {}
+                if not date_shifts_all.empty:
+                    for _dn in date_shifts_all['Supernumerary'].tolist():
+                        doc_counts[_dn] = doc_counts.get(_dn, 0) + 1
                 nombres_dia = _nombres_unicos(date_shifts_all)
                 doc_names_col = "|".join([dp.normalize_name_no_accents(n).upper() for n in nombres_dia])
 
-                st.markdown(f"<div class='saturday-col-marker' data-sat-date='{sat_date}' data-doctors='{doc_names_col}'></div>", unsafe_allow_html=True)
+                st.markdown(f"<div class='saturday-col-marker' data-sat-date='{sat_date}' data-doctors='{_esc_attr(doc_names_col)}'></div>", unsafe_allow_html=True)
                 is_holiday = sat_date.month == 12 and sat_date.day in [24, 31]
 
                 # Lista de médicos filtrada y ordenada según el icono de la columna
@@ -870,50 +861,68 @@ def renderizar_cuadricula(df_shifts: pd.DataFrame, df_super: pd.DataFrame, searc
                 _render_encabezado_columna(
                     sat_date, num_doctors_all, len(date_shifts_loop), is_holiday, "admin", nombres_dia
                 )
-                shifts_records = date_shifts_loop.to_dict('records')
-                for s_idx, s_row in enumerate(shifts_records):
-                    name = str(s_row.get('Supernumerary', '')).strip()
-                    shift_obs = str(s_row.get('Observation', '')) if pd.notna(s_row.get('Observation')) else ''
-                    clasif = s_row.get('Classification', 'Secuencia Normal')
-                    row_excel = int(s_row.get('Excel_Row', 0))
-                    col_excel = int(s_row.get('Excel_Col', 0))
-                    sheet_excel = str(s_row.get('Sheet', ''))
-                    
-                    personal_obs = super_obs_dict.get(name.upper(), "")
-                            
-                    has_conflict = doc_counts.get(name, 0) > 1
-                    
-                    display_name = name
-                    if has_conflict:
-                        display_name += " 🚨(DUPLICADO)"
-                    if "Compensación" in str(clasif):
-                        display_name += " 🟡(COMP)"
-                    elif "Cambio" in str(clasif):
-                        display_name += f" 🔄({clasif.split(' con ')[0]})"
-                        
-                    if search_query and search_query in name.upper():
-                        display_name = "🎯 " + display_name
-                        
-                    if shift_obs or personal_obs:
-                        display_name += " 💬"
-                        
-                    help_lines = []
-                    if "Compensación" in str(clasif): help_lines.append("⚠️ Turno de compensación")
-                    if clasif and clasif != "Secuencia Normal": help_lines.append(f"ℹ️ {clasif}")
-                    if shift_obs: help_lines.append(f"💬 {shift_obs}")
-                    if personal_obs: help_lines.append(f"👤 {personal_obs}")
-                    
-                    help_text = "\n".join(help_lines).strip()
-                    
-                    st.markdown(f"<div class='doc-admin-card-wrap' data-doc='{name}' data-date='{sat_date}' data-row='{row_excel}' data-col='{col_excel}' data-sheet=\"{sheet_excel}\" data-clasif=\"{clasif}\"></div>", unsafe_allow_html=True)
-                    pop_turn_key = f"pop_turno_{sat_date}_{s_idx}"
+                meta_wraps_html = []
+                buttons_payload = []
+                if not date_shifts_loop.empty:
+                    loop_names = date_shifts_loop['Supernumerary'].tolist()
+                    loop_obs = date_shifts_loop['Observation'].tolist() if 'Observation' in date_shifts_loop.columns else [''] * len(loop_names)
+                    loop_clasif = date_shifts_loop['Classification'].tolist() if 'Classification' in date_shifts_loop.columns else ['Secuencia Normal'] * len(loop_names)
+                    loop_rows = date_shifts_loop['Excel_Row'].tolist() if 'Excel_Row' in date_shifts_loop.columns else [0] * len(loop_names)
+                    loop_cols = date_shifts_loop['Excel_Col'].tolist() if 'Excel_Col' in date_shifts_loop.columns else [0] * len(loop_names)
+                    loop_sheets = date_shifts_loop['Sheet'].tolist() if 'Sheet' in date_shifts_loop.columns else [''] * len(loop_names)
+
+                    for s_idx, (raw_name, raw_obs, raw_clasif, raw_row, raw_col, raw_sheet) in enumerate(
+                        zip(loop_names, loop_obs, loop_clasif, loop_rows, loop_cols, loop_sheets)
+                    ):
+                        name = str(raw_name or '').strip()
+                        shift_obs = str(raw_obs) if pd.notna(raw_obs) else ''
+                        clasif = raw_clasif or 'Secuencia Normal'
+                        row_excel = int(raw_row or 0)
+                        col_excel = int(raw_col or 0)
+                        sheet_excel = str(raw_sheet or '')
+
+                        personal_obs = super_obs_dict.get(name.upper(), "")
+                        has_conflict = doc_counts.get(raw_name, 0) > 1 or doc_counts.get(name, 0) > 1
+
+                        display_name = name
+                        if has_conflict:
+                            display_name += " 🚨(DUPLICADO)"
+                        clasif_str = str(clasif)
+                        if "Compensación" in clasif_str:
+                            display_name += " 🟡(COMP)"
+                        elif "Cambio" in clasif_str:
+                            display_name += f" 🔄({clasif_str.split(' con ')[0]})"
+
+                        if search_query and search_query in name.upper():
+                            display_name = "🎯 " + display_name
+
+                        if shift_obs or personal_obs:
+                            display_name += " 💬"
+
+                        help_lines = []
+                        if "Compensación" in clasif_str: help_lines.append("⚠️ Turno de compensación")
+                        if clasif and clasif != "Secuencia Normal": help_lines.append(f"ℹ️ {clasif}")
+                        if shift_obs: help_lines.append(f"💬 {shift_obs}")
+                        if personal_obs: help_lines.append(f"👤 {personal_obs}")
+
+                        help_text = "\n".join(help_lines).strip()
+                        pop_turn_key = f"pop_turno_{sat_date}_{s_idx}"
+                        meta_wraps_html.append(
+                            f"<div class='doc-admin-card-wrap' data-key='{pop_turn_key}' data-doc='{_esc_attr(name)}' data-date='{sat_date}' data-row='{row_excel}' data-col='{col_excel}' data-sheet=\"{_esc_attr(sheet_excel)}\" data-clasif=\"{_esc_attr(clasif_str)}\"></div>"
+                        )
+                        buttons_payload.append((pop_turn_key, display_name, help_text, sat_date, s_idx, name, shift_obs, clasif, row_excel, col_excel, sheet_excel))
+
+                if meta_wraps_html:
+                    st.markdown(f"<div class='doc-admin-meta-batch' style='display:none'>{''.join(meta_wraps_html)}</div>", unsafe_allow_html=True)
+
+                for pop_turn_key, display_name, help_text, a_date, a_sidx, a_name, a_obs, a_clasif, a_row, a_col, a_sheet in buttons_payload:
                     st.button(
                         display_name,
                         use_container_width=True,
                         key=pop_turn_key,
                         help=help_text if help_text else None,
                         on_click=_abrir_edicion_rapida,
-                        args=(sat_date, s_idx, name, shift_obs, clasif, row_excel, col_excel, sheet_excel),
+                        args=(a_date, a_sidx, a_name, a_obs, a_clasif, a_row, a_col, a_sheet),
                     )
                     
                 st.markdown("<div style='margin-top: 0.8rem;'></div>", unsafe_allow_html=True)
@@ -994,7 +1003,8 @@ def renderizar_cuadricula(df_shifts: pd.DataFrame, df_super: pd.DataFrame, searc
                                     target_sheet=target_sheet,
                                     target_date=sat_date,
                                     shifts_to_delete_list=shifts_to_delete_list,
-                                    shifts_to_add_list=shifts_to_add_list
+                                    shifts_to_add_list=shifts_to_add_list,
+                                    async_mode=True,
                                 )
 
                                 # Actualización optimista instantánea en memoria sin duplicados:

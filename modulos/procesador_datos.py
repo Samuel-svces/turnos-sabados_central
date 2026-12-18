@@ -19,9 +19,12 @@ import datetime
 import os
 import io
 import itertools
+import pickle
 import queue
 import threading
+import time
 from collections import OrderedDict
+from concurrent.futures import ThreadPoolExecutor
 
 # ---------------------------------------------------------------------------
 # Importación condicional del cliente de Graph API
@@ -482,8 +485,26 @@ def _mod_to_sharepoint_fields(mod_data: dict) -> dict:
     return fields
 
 
+_PREFETCH_LOCK = threading.Lock()
+_PREFETCHED_MODS_ITEMS = None
+_CONSOLIDADO_RUNTIME_META = {"version": None, "checked_at": 0.0}
+_PARSED_SUPER_MEM = {"version": None, "sheet": None, "df": None}
+_PREVIEW_DOC_INDEX_CACHE = {"key": None, "index": {}}
+
+
+def _is_temp_or_test_excel(excel_path) -> bool:
+    return bool(excel_path and any(kw in str(excel_path).lower() for kw in ("tmp", "temp", "test")))
+
+
 def _fetch_modifications_sharepoint_rows():
-    items = gc.get_sharepoint_list_items(_KEY_SABADOS)
+    global _PREFETCHED_MODS_ITEMS
+    items = None
+    with _PREFETCH_LOCK:
+        if _PREFETCHED_MODS_ITEMS is not None:
+            items = _PREFETCHED_MODS_ITEMS
+            _PREFETCHED_MODS_ITEMS = None
+    if items is None:
+        items = gc.get_sharepoint_list_items(_KEY_SABADOS)
     records = []
     for it in items:
         m_type = str(it.get('TYPE', '')).strip().upper()
@@ -535,7 +556,7 @@ _LAST_GOOD_MODS = None
 _LAST_MODS_ERROR = None
 
 
-@st.cache_data(ttl=60, show_spinner=False)
+@st.cache_data(ttl=300, show_spinner=False)
 def _load_modifications_sp_cached(excel_path=None):
     # Deja propagar excepciones de red para que @st.cache_data nunca cachee un DataFrame vacío erróneo.
     return _fetch_modifications_sharepoint_rows()
@@ -771,6 +792,98 @@ def _find_sheet(sheet_names, target_patterns):
     return None
 
 
+def _sync_consolidado_excel_cache(force_refresh: bool = False):
+    """Descarga/valida metadata de CONSOLIDADO CONEXION una sola vez y devuelve (xl, version_key)."""
+    cache_file = os.path.join(_CACHE_DIR, "CONSOLIDADO_CONEXION_cached.xlsx")
+    meta_file = os.path.join(_CACHE_DIR, "CONSOLIDADO_CONEXION_cached_meta.txt")
+
+    if force_refresh:
+        parsed_cache = os.path.join(_CACHE_DIR, "CONSOLIDADO_PARSED_cache.pkl")
+        for f_del in [cache_file, meta_file, parsed_cache, os.path.join(_CACHE_DIR, "temp_read_CONSOLIDADO CONEXION.xlsx")]:
+            if os.path.exists(f_del):
+                try:
+                    os.remove(f_del)
+                except Exception:
+                    pass
+        with _PREFETCH_LOCK:
+            _CONSOLIDADO_RUNTIME_META["version"] = None
+            _CONSOLIDADO_RUNTIME_META["checked_at"] = 0.0
+            _PARSED_SUPER_MEM["version"] = None
+            _PARSED_SUPER_MEM["sheet"] = None
+            _PARSED_SUPER_MEM["df"] = None
+
+    now_mono = time.monotonic()
+    with _PREFETCH_LOCK:
+        recent_ver = _CONSOLIDADO_RUNTIME_META["version"]
+        recent_age = now_mono - float(_CONSOLIDADO_RUNTIME_META["checked_at"] or 0.0)
+
+    remote_version = None
+    if not force_refresh and recent_ver and recent_age < 15.0 and os.path.exists(cache_file):
+        remote_version = recent_ver
+    else:
+        remote_meta = gc.get_file_metadata("consolidado_conexion")
+        remote_last_mod = remote_meta.get("lastModifiedDateTime", "")
+        remote_size = remote_meta.get("size", 0)
+        remote_version = f"{remote_last_mod}|{remote_size}"
+        with _PREFETCH_LOCK:
+            _CONSOLIDADO_RUNTIME_META["version"] = remote_version
+            _CONSOLIDADO_RUNTIME_META["checked_at"] = time.monotonic()
+
+    use_cached = False
+    if not force_refresh and os.path.exists(cache_file) and os.path.exists(meta_file):
+        try:
+            with open(meta_file, "r", encoding="utf-8") as f:
+                if f.read().strip() == remote_version:
+                    use_cached = True
+        except Exception:
+            pass
+
+    if use_cached:
+        return cache_file, remote_version
+
+    buf = gc.download_excel("consolidado_conexion")
+    try:
+        buf.seek(0)
+        tmp_cache = cache_file + ".tmp"
+        with open(tmp_cache, "wb") as f:
+            f.write(buf.getvalue())
+        os.replace(tmp_cache, cache_file)
+        with open(meta_file, "w", encoding="utf-8") as f:
+            f.write(remote_version)
+    except Exception as cache_err:
+        print(f"Error escribiendo caché de consolidado: {cache_err}")
+
+    buf.seek(0)
+    return buf, remote_version
+
+
+def prefetch_sharepoint_inicial(excel_path=None):
+    """
+    Precalienta token MSAL y ejecuta en paralelo la consulta de CONSOLIDADO CONEXION
+    y la lista MODIFICACIONES_SABADOS antes de parsear en memoria.
+    """
+    global _PREFETCHED_MODS_ITEMS
+    if not _use_sharepoint() or _is_temp_or_test_excel(excel_path):
+        return
+    try:
+        gc._get_access_token()
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            fut_excel = pool.submit(_sync_consolidado_excel_cache, False)
+            fut_mods = pool.submit(gc.get_sharepoint_list_items, _KEY_SABADOS)
+            try:
+                fut_excel.result()
+            except Exception as e_ex:
+                print(f"Aviso prefetch consolidado: {e_ex}")
+            try:
+                items = fut_mods.result()
+                with _PREFETCH_LOCK:
+                    _PREFETCHED_MODS_ITEMS = items
+            except Exception as e_mod:
+                print(f"Aviso prefetch lista SharePoint: {e_mod}")
+    except Exception as e_pf:
+        print(f"Aviso prefetch SharePoint inicial: {e_pf}")
+
+
 @st.cache_resource(ttl=600, show_spinner=False)
 def _open_consolidado_conexion(excel_path=None):
     """
@@ -778,23 +891,14 @@ def _open_consolidado_conexion(excel_path=None):
     Prioriza SharePoint Graph API directo mediante 'consolidado_conexion' y utiliza caché local.
     """
     cache_file = os.path.join(_CACHE_DIR, "CONSOLIDADO_CONEXION_cached.xlsx")
-    meta_file = os.path.join(_CACHE_DIR, "CONSOLIDADO_CONEXION_cached_meta.txt")
     force_refresh = False
     try:
         force_refresh = st.session_state.pop("force_refresh_personal", False) or st.session_state.pop("force_refresh_consolidado", False)
     except Exception:
         pass
 
-    if force_refresh:
-        for f_del in [cache_file, meta_file, os.path.join(_CACHE_DIR, "temp_read_CONSOLIDADO CONEXION.xlsx")]:
-            if os.path.exists(f_del):
-                try:
-                    os.remove(f_del)
-                except Exception:
-                    pass
-
     # 1. Si se pasa explícitamente un archivo temporal de pruebas unitarias
-    if excel_path and os.path.exists(excel_path) and any(kw in excel_path.lower() for kw in ("tmp", "temp", "test")):
+    if excel_path and os.path.exists(excel_path) and _is_temp_or_test_excel(excel_path):
         try:
             return pd.ExcelFile(excel_path)
         except Exception:
@@ -803,35 +907,8 @@ def _open_consolidado_conexion(excel_path=None):
     # 2. Prioridad: Conexión directa a SharePoint Graph API si está configurado
     if _use_sharepoint():
         try:
-            remote_meta = gc.get_file_metadata("consolidado_conexion")
-            remote_last_mod = remote_meta.get("lastModifiedDateTime", "")
-            remote_size = remote_meta.get("size", 0)
-
-            use_cached = False
-            if not force_refresh and os.path.exists(cache_file) and os.path.exists(meta_file):
-                try:
-                    with open(meta_file, "r", encoding="utf-8") as f:
-                        saved_meta = f.read().strip().split("|")
-                    if len(saved_meta) == 2 and saved_meta[0] == remote_last_mod and int(saved_meta[1]) == remote_size:
-                        use_cached = True
-                except Exception:
-                    pass
-
-            if use_cached:
-                return pd.ExcelFile(cache_file)
-
-            buf = gc.download_excel("consolidado_conexion")
-            try:
-                buf.seek(0)
-                with open(cache_file, "wb") as f:
-                    f.write(buf.getvalue())
-                with open(meta_file, "w", encoding="utf-8") as f:
-                    f.write(f"{remote_last_mod}|{remote_size}")
-            except Exception as cache_err:
-                print(f"Error escribiendo caché de consolidado: {cache_err}")
-
-            buf.seek(0)
-            return pd.ExcelFile(buf)
+            source, _ver = _sync_consolidado_excel_cache(force_refresh=force_refresh)
+            return pd.ExcelFile(source)
         except Exception as e:
             if not force_refresh and os.path.exists(cache_file):
                 return pd.ExcelFile(cache_file)
@@ -873,6 +950,24 @@ _open_master_excel = _open_consolidado_conexion
 
 @st.cache_data(ttl=3600, show_spinner=False)
 def _get_base_shifts_df(excel_path):
+    parsed_cache_path = os.path.join(_CACHE_DIR, "CONSOLIDADO_PARSED_cache.pkl")
+    can_use_parsed_disk = _use_sharepoint() and not _is_temp_or_test_excel(excel_path)
+    if can_use_parsed_disk:
+        with _PREFETCH_LOCK:
+            cur_ver = _CONSOLIDADO_RUNTIME_META.get("version")
+        if cur_ver and os.path.exists(parsed_cache_path):
+            try:
+                with open(parsed_cache_path, "rb") as pf:
+                    bundle = pickle.load(pf)
+                if isinstance(bundle, dict) and bundle.get("version") == cur_ver:
+                    with _PREFETCH_LOCK:
+                        _PARSED_SUPER_MEM["version"] = cur_ver
+                        _PARSED_SUPER_MEM["sheet"] = bundle.get("sheet_super")
+                        _PARSED_SUPER_MEM["df"] = bundle.get("df_super_sheet")
+                    return bundle["df_shifts"].copy(), list(bundle["errors"])
+            except Exception:
+                pass
+
     xl = _open_consolidado_conexion(excel_path)
     all_shifts = []
     errors = []
@@ -895,6 +990,12 @@ def _get_base_shifts_df(excel_path):
         df_super_sheet = pd.read_excel(xl, sheet_name=sheet_super)
         df_consol = pd.read_excel(xl, sheet_name=sheet_consol)
 
+        with _PREFETCH_LOCK:
+            cur_ver = _CONSOLIDADO_RUNTIME_META.get("version")
+            _PARSED_SUPER_MEM["version"] = cur_ver
+            _PARSED_SUPER_MEM["sheet"] = sheet_super
+            _PARSED_SUPER_MEM["df"] = df_super_sheet
+
         # Mapear columnas en SUPERNUMERARIO 2026 HISTORICO
         col_nombre_super = None
         col_restr_super = None
@@ -913,25 +1014,26 @@ def _get_base_shifts_df(excel_path):
         base_date = datetime.date(2026, 10, 31)
         target_07 = base_date + datetime.timedelta(days=7)
 
-        # Mapa de restricciones del 31 de Octubre y general
+        # Mapa de restricciones del 31 de Octubre y general (lectura columnar sin iterrows)
         super_restriction_map_31 = {}
         super_restriction_map_general = {}
+        n_sup = len(df_super_sheet)
+        sup_names_l = df_super_sheet[col_nombre_super].tolist() if col_nombre_super else [None] * n_sup
+        sup_restr_l = df_super_sheet[col_restr_super].tolist() if col_restr_super else [None] * n_sup
+        sup_fecha_l = df_super_sheet[col_fecha_super].tolist() if col_fecha_super else [None] * n_sup
 
-        for _, row_sup in df_super_sheet.iterrows():
-            if col_nombre_super and pd.notna(row_sup[col_nombre_super]):
-                doc_n = normalize_name_no_accents(str(row_sup[col_nombre_super])).strip().upper()
+        for raw_name, raw_restr, raw_f in zip(sup_names_l, sup_restr_l, sup_fecha_l):
+            if pd.notna(raw_name):
+                doc_n = normalize_name_no_accents(str(raw_name)).strip().upper()
                 if doc_n:
-                    restr_val = ""
-                    if col_restr_super and pd.notna(row_sup[col_restr_super]):
-                        restr_val = normalize_name_no_accents(str(row_sup[col_restr_super])).strip().lower()
+                    restr_val = normalize_name_no_accents(str(raw_restr)).strip().lower() if pd.notna(raw_restr) else ""
                     super_restriction_map_general[doc_n] = restr_val
 
-                    # Validar si esta fila corresponde a la fecha base (31 de octubre)
-                    if col_fecha_super and pd.notna(row_sup[col_fecha_super]):
-                        f_sup = parse_flat_date(row_sup[col_fecha_super])
+                    if pd.notna(raw_f):
+                        f_sup = parse_flat_date(raw_f)
                         if not f_sup:
                             try:
-                                f_sup = pd.to_datetime(row_sup[col_fecha_super], errors='coerce').date()
+                                f_sup = pd.to_datetime(raw_f, errors='coerce').date()
                             except Exception:
                                 pass
                         if f_sup == base_date:
@@ -970,8 +1072,13 @@ def _get_base_shifts_df(excel_path):
         seen_shifts = set()
 
         # 1. Turnos base desde CONSOLIDADO 2026 HISTORICO (31 de Octubre y posteriores sin restriccion)
-        for idx, row in df_consol.iterrows():
-            raw_date = row[col_fecha]
+        n_con = len(df_consol)
+        con_dates_l = df_consol[col_fecha].tolist()
+        con_docs_l = df_consol[col_super].tolist()
+        con_obs_l = df_consol[col_obs].tolist() if col_obs else [None] * n_con
+        con_restr_l = df_consol[col_restr_consol].tolist() if col_restr_consol else [None] * n_con
+
+        for idx, raw_date, raw_doc, raw_obs, raw_rc in zip(df_consol.index, con_dates_l, con_docs_l, con_obs_l, con_restr_l):
             d = parse_flat_date(raw_date)
             if not d:
                 try:
@@ -984,17 +1091,13 @@ def _get_base_shifts_df(excel_path):
             if not d or d < base_date or d.weekday() != 5:
                 continue
 
-            raw_doc = row[col_super]
             if pd.isna(raw_doc):
                 continue
             doc_norm = normalize_name_no_accents(str(raw_doc)).strip().upper()
             if not doc_norm or len(doc_norm) < 3 or doc_norm in ["VALENCIA", "MES:", "SABADOS", "TOTAL", "CANTIDAD"]:
                 continue
 
-            # Obtener restricción del médico
-            doc_restr = ""
-            if col_restr_consol and pd.notna(row[col_restr_consol]):
-                doc_restr = normalize_name_no_accents(str(row[col_restr_consol])).strip().lower()
+            doc_restr = normalize_name_no_accents(str(raw_rc)).strip().lower() if pd.notna(raw_rc) else ""
 
             if not doc_restr:
                 if d == base_date and doc_norm in super_restriction_map_31:
@@ -1011,7 +1114,7 @@ def _get_base_shifts_df(excel_path):
 
             m_header = MONTH_NAMES_SP.get(d.month, 'EXTRA')
             s_name = f"{m_header} {d.year}"
-            obs_text = str(row[col_obs]).strip() if col_obs and pd.notna(row[col_obs]) else ""
+            obs_text = str(raw_obs).strip() if pd.notna(raw_obs) else ""
 
             all_shifts.append({
                 'Sheet': s_name,
@@ -1031,25 +1134,24 @@ def _get_base_shifts_df(excel_path):
         m_header_07 = MONTH_NAMES_SP.get(target_07.month, 'EXTRA')
         s_name_07 = f"{m_header_07} {target_07.year}"
 
-        for idx, row_s in df_super_sheet.iterrows():
-            if not col_nombre_super or pd.isna(row_s[col_nombre_super]):
+        for idx, raw_doc_s, raw_f_s, raw_restr_s in zip(df_super_sheet.index, sup_names_l, sup_fecha_l, sup_restr_l):
+            if pd.isna(raw_doc_s):
                 continue
-            doc_norm_s = normalize_name_no_accents(str(row_s[col_nombre_super])).strip().upper()
+            doc_norm_s = normalize_name_no_accents(str(raw_doc_s)).strip().upper()
             if not doc_norm_s or len(doc_norm_s) < 3:
                 continue
 
-            # Verificar si corresponde al 31 de Octubre (o fecha base)
             f_sup = None
-            if col_fecha_super and pd.notna(row_s[col_fecha_super]):
-                f_sup = parse_flat_date(row_s[col_fecha_super])
+            if pd.notna(raw_f_s):
+                f_sup = parse_flat_date(raw_f_s)
                 if not f_sup:
                     try:
-                        f_sup = pd.to_datetime(row_s[col_fecha_super], errors='coerce').date()
+                        f_sup = pd.to_datetime(raw_f_s, errors='coerce').date()
                     except Exception:
                         pass
 
             if f_sup == base_date:
-                restr_val = normalize_name_no_accents(str(row_s[col_restr_super])).strip().lower() if col_restr_super and pd.notna(row_s[col_restr_super]) else ""
+                restr_val = normalize_name_no_accents(str(raw_restr_s)).strip().lower() if pd.notna(raw_restr_s) else ""
                 if "con restric" in restr_val or ("restric" in restr_val and "sin" not in restr_val):
                     if (target_07, doc_norm_s) not in seen_shifts:
                         seen_shifts.add((target_07, doc_norm_s))
@@ -1066,6 +1168,26 @@ def _get_base_shifts_df(excel_path):
                             'Observation': '',
                             'Classification': 'Secuencia Normal'
                         })
+
+        if can_use_parsed_disk:
+            with _PREFETCH_LOCK:
+                cur_ver = _CONSOLIDADO_RUNTIME_META.get("version")
+            if cur_ver:
+                try:
+                    tmp_pkl = parsed_cache_path + ".tmp"
+                    with open(tmp_pkl, "wb") as pf:
+                        pickle.dump({
+                            "version": cur_ver,
+                            "df_shifts": pd.DataFrame(all_shifts),
+                            "errors": errors,
+                            "sheet_super": sheet_super,
+                            "df_super_sheet": df_super_sheet,
+                        }, pf)
+                    os.replace(tmp_pkl, parsed_cache_path)
+                except Exception as pkl_err:
+                    print(f"Aviso guardando caché parseada de consolidado: {pkl_err}")
+
+        return pd.DataFrame(all_shifts), errors
 
     else:
         # Fallback a lectura de archivo tradicional por meses
@@ -1497,9 +1619,11 @@ def _find_bd_personal_sheet(sheet_names):
     return None
 
 
-@st.cache_resource(ttl=600, show_spinner=False)
 def _open_consolidado_personal(excel_path=None):
     return _open_consolidado_conexion(excel_path)
+
+
+_open_consolidado_personal.clear = _open_consolidado_conexion.clear
 
 
 @st.cache_data(ttl=1800, show_spinner=False)
@@ -1507,23 +1631,32 @@ def load_supernumeraries(excel_path=None):
     """
     Carga el directorio de supernumerarios directamente de la hoja 'SUPERNUMERARIO 2026 HISTORICO'
     (o 'BD PERSONAL' si es archivo anterior) de CONSOLIDADO CONEXION.
-    Para 'SUPERNUMERARIO 2026 HISTORICO': extrae los médicos supernumerarios únicos
-    de octubre y noviembre de 2026 en adelante (Fecha >= 2026-10-01), incluyendo nuevos agregados.
+    Reutiliza el dataframe ya leído/cacheado por _get_base_shifts_df sin re-descargar ni re-parsear el Excel.
     """
     try:
-        xl = _open_consolidado_personal(excel_path)
-        sheet_target = _find_sheet(xl.sheet_names, [
-            "SUPERNUMERARIO 2026 HISTORICO",
-            "SUPERNUMERARIO 20206 HISTORICO",
-            "SUPERNUMERARIOS HISTORICO",
-            "SUPERNUMERARIOS",
-            "BD PERSONAL"
-        ])
-        if not sheet_target:
-            sheet_target = _find_bd_personal_sheet(xl.sheet_names)
-        if not sheet_target:
-            sheet_target = xl.sheet_names[0]
-        df = pd.read_excel(xl, sheet_name=sheet_target)
+        df = None
+        use_mem_super = _use_sharepoint() and not _is_temp_or_test_excel(excel_path)
+        if use_mem_super:
+            with _PREFETCH_LOCK:
+                cur_ver = _CONSOLIDADO_RUNTIME_META.get("version")
+                mem_df = _PARSED_SUPER_MEM.get("df")
+                if cur_ver and _PARSED_SUPER_MEM.get("version") == cur_ver and isinstance(mem_df, pd.DataFrame):
+                    df = mem_df.copy()
+
+        if df is None:
+            xl = _open_consolidado_personal(excel_path)
+            sheet_target = _find_sheet(xl.sheet_names, [
+                "SUPERNUMERARIO 2026 HISTORICO",
+                "SUPERNUMERARIO 20206 HISTORICO",
+                "SUPERNUMERARIOS HISTORICO",
+                "SUPERNUMERARIOS",
+                "BD PERSONAL"
+            ])
+            if not sheet_target:
+                sheet_target = _find_bd_personal_sheet(xl.sheet_names)
+            if not sheet_target:
+                sheet_target = xl.sheet_names[0]
+            df = pd.read_excel(xl, sheet_name=sheet_target)
         
         # Detectar si es la hoja estructurada histórica con fechas (SUPERNUMERARIO 2026 HISTORICO)
         is_historico = any("FECHA" in str(c).strip().upper() for c in df.columns)
@@ -1602,17 +1735,15 @@ def load_supernumeraries(excel_path=None):
                 df_unique = df_filtered.drop_duplicates(subset=["Nombre_clean"]).copy()
 
             records = []
-            for _, r in df_unique.iterrows():
-                doc_n = r["Nombre_clean"]
-                ced = r["Cedula_clean"]
+            u_names = df_unique["Nombre_clean"].tolist()
+            u_ceds = df_unique["Cedula_clean"].tolist()
+            u_sedes = df_unique[col_sede].tolist() if col_sede else [""] * len(u_names)
+            u_restrs = df_unique[col_restr].tolist() if col_restr else ["sin restriccion"] * len(u_names)
+            for doc_n, ced, raw_sede, raw_restr in zip(u_names, u_ceds, u_sedes, u_restrs):
                 if not ced or len(ced) < 3:
                     continue
-                sede = str(r.get(col_sede, "")).strip() if col_sede and pd.notna(r.get(col_sede)) else ""
-                if not sede:
-                    sede = "SUPERNUMERARIOS"
-                restr = str(r.get(col_restr, "sin restriccion")).strip().lower() if col_restr and pd.notna(r.get(col_restr)) else "sin restriccion"
-                if not restr:
-                    restr = "sin restriccion"
+                sede = str(raw_sede).strip() if pd.notna(raw_sede) and str(raw_sede).strip() else "SUPERNUMERARIOS"
+                restr = str(raw_restr).strip().lower() if pd.notna(raw_restr) and str(raw_restr).strip() else "sin restriccion"
 
                 records.append({
                     "Cédula": ced,
@@ -1816,7 +1947,7 @@ def add_shift_to_date(excel_path, sheet_name, target_date, supernumerary_name,
     return True
 
 
-def duplicate_schedule_batch(excel_path, target_sheet, target_date, shifts_to_delete_list, shifts_to_add_list):
+def duplicate_schedule_batch(excel_path, target_sheet, target_date, shifts_to_delete_list, shifts_to_add_list, async_mode=False):
     """
     Duplica la programación de un sábado origen sobre un sábado destino alineando ranuras
     POR NOMBRE (clon inteligente sin duplicados):
@@ -1931,7 +2062,10 @@ def duplicate_schedule_batch(excel_path, target_sheet, target_date, shifts_to_de
         })
 
     if mods_list:
-        save_modifications_batch(excel_path, mods_list)
+        if async_mode:
+            enqueue_modifications_async(excel_path, mods_list)
+        else:
+            save_modifications_batch(excel_path, mods_list)
     return True
 
 
@@ -1968,7 +2102,7 @@ def calcular_fechas_secuencia(base_date, weeks_horizon=52, include_base=True):
 
 def previsualizar_replicacion_secuencia(df_shifts, doctor_name, target_date, weeks_horizon=52):
     """
-    Previsualiza en O(N) sin copiar ni mutar DataFrames:
+    Previsualiza en O(1) amortizado usando índice por médico en memoria:
     - future_dates_to_add: sábados futuros cada 14 días donde el médico aún no está programado.
     - opposite_to_remove_count: cantidad de turnos futuros 'Secuencia Normal' en la secuencia contraria.
     """
@@ -1980,22 +2114,32 @@ def previsualizar_replicacion_secuencia(df_shifts, doctor_name, target_date, wee
     existing_dates = set()
     opposite_count = 0
     if isinstance(df_shifts, pd.DataFrame) and not df_shifts.empty and 'Date' in df_shifts.columns and 'Supernumerary' in df_shifts.columns:
-        dates_col = df_shifts['Date'].tolist()
-        supers_col = df_shifts['Supernumerary'].tolist()
-        clasifs_col = (
-            df_shifts['Classification'].tolist()
-            if 'Classification' in df_shifts.columns
-            else ['Secuencia Normal'] * len(dates_col)
-        )
-        for raw_d, raw_s, raw_c in zip(dates_col, supers_col, clasifs_col):
-            if normalize_name_no_accents(raw_s) != doc_clean:
-                continue
-            d_row = _normalize_to_date(raw_d)
-            if d_row is None:
-                continue
+        cache_key = (id(df_shifts), len(df_shifts))
+        doc_index = _PREVIEW_DOC_INDEX_CACHE.get("index") if _PREVIEW_DOC_INDEX_CACHE.get("key") == cache_key else None
+        if doc_index is None:
+            doc_index = {}
+            dates_col = df_shifts['Date'].tolist()
+            supers_col = df_shifts['Supernumerary'].tolist()
+            clasifs_col = (
+                df_shifts['Classification'].tolist()
+                if 'Classification' in df_shifts.columns
+                else ['Secuencia Normal'] * len(dates_col)
+            )
+            for raw_d, raw_s, raw_c in zip(dates_col, supers_col, clasifs_col):
+                s_n = normalize_name_no_accents(raw_s)
+                if not s_n:
+                    continue
+                d_row = _normalize_to_date(raw_d)
+                if d_row is None:
+                    continue
+                c_low = str(raw_c or 'Secuencia Normal').lower()
+                doc_index.setdefault(s_n, []).append((d_row, c_low))
+            _PREVIEW_DOC_INDEX_CACHE["key"] = cache_key
+            _PREVIEW_DOC_INDEX_CACHE["index"] = doc_index
+
+        for d_row, c_low in doc_index.get(doc_clean, ()):
             existing_dates.add(d_row)
             if d_row >= d_target and abs((d_row - d_target).days) % 14 != 0:
-                c_low = str(raw_c or 'Secuencia Normal').lower()
                 if "compensaci" not in c_low and "cambio" not in c_low:
                     opposite_count += 1
 
@@ -2290,6 +2434,9 @@ def add_shifts_batch(excel_path, shifts_list):
             'clasificacion': s.get('clasificacion', 'Secuencia Normal')
         })
     if mods_list:
-        save_modifications_batch(excel_path, mods_list)
+        if async_mode:
+            enqueue_modifications_async(excel_path, mods_list)
+        else:
+            save_modifications_batch(excel_path, mods_list)
     return True
 
