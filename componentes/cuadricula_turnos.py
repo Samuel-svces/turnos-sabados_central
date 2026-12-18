@@ -1158,4 +1158,4 @@ def renderizar_cuadricula(df_shifts: pd.DataFrame, df_super: pd.DataFrame, searc
                     if pub_cards_html:
                         st.markdown("".join(pub_cards_html), unsafe_allow_html=True)
                         
-            cols_card.markdown("</div>", unsafe_allow_html=True)
+            st.markdown("</div>", unsafe_allow_html=True)
