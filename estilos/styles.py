@@ -735,13 +735,13 @@ def apply_styles():
         padding: 0px !important;
     }
 
-    /* Contenedor de columnas como tarjeta interna (alcance por hijo directo sin escanear el subárbol) */
+    /* Contenedor de columnas como tarjeta interna (aislado del buscador y del aviso superior) */
     div[data-testid="stVerticalBlock"]:has(> div[data-testid="stElementContainer"] .columns-card-marker),
     div[data-testid="stLayoutWrapper"]:has(> div[data-testid="stVerticalBlock"] > div[data-testid="stElementContainer"] .columns-card-marker) {
         background-color: #ffffff !important;
         border-radius: 12px !important;
         padding: 0.25rem 1rem 1rem 1rem !important;
-        margin-top: -1.25rem !important;
+        margin-top: 0.2rem !important;
         margin-bottom: 0.75rem !important;
         box-shadow: 0 1px 3px rgba(0, 0, 0, 0.03) !important;
     }
@@ -760,18 +760,23 @@ def apply_styles():
     }
     
     /* Contenedor del Buscador (Estado por defecto con borde verde agua / menta suave) */
+    div[class*="st-key-input_busqueda_medico"],
     div[data-testid="stColumn"]:has(.custom-search-marker) div[data-testid="stTextInput"] {
-        margin: 0 !important;
+        margin: 0 auto !important;
         padding: 0 !important;
         width: 100% !important;
         max-width: 340px !important;
     }
     
+    div[class*="st-key-input_busqueda_medico"] div[data-testid="stTextInputRootElement"],
+    div[class*="st-key-input_busqueda_medico"] div[data-baseweb="input"],
+    div[data-testid="stColumn"]:has(.custom-search-marker) div[data-testid="stTextInputRootElement"],
     div[data-testid="stColumn"]:has(.custom-search-marker) div[data-baseweb="input"] {
         background-color: #ffffff !important;
         background: #ffffff !important;
         border-radius: 14px !important;
         border: 1.5px solid #5ec2ba !important;
+        border-color: #5ec2ba !important;
         box-shadow: none !important;
         height: 36px !important;
         min-height: 36px !important;
@@ -779,21 +784,31 @@ def apply_styles():
         width: 100% !important;
         max-width: 340px !important;
         margin: 0 auto !important;
+        padding: 0 !important;
         transition: border-color 0.2s ease, box-shadow 0.2s ease !important;
         box-sizing: border-box !important;
     }
     
     /* Estado Hover del Buscador */
+    div[class*="st-key-input_busqueda_medico"] div[data-testid="stTextInputRootElement"]:hover,
+    div[class*="st-key-input_busqueda_medico"] div[data-baseweb="input"]:hover,
+    div[data-testid="stColumn"]:has(.custom-search-marker) div[data-testid="stTextInputRootElement"]:hover,
     div[data-testid="stColumn"]:has(.custom-search-marker) div[data-baseweb="input"]:hover {
         border-color: #0f9a9b !important;
     }
     
     /* Estado Focus / Activo del Buscador (Borde verde agua intenso + resplandor suave) */
+    div[class*="st-key-input_busqueda_medico"] div[data-testid="stTextInputRootElement"]:focus-within,
+    div[class*="st-key-input_busqueda_medico"] div[data-baseweb="input"]:focus-within,
+    div[data-testid="stColumn"]:has(.custom-search-marker) div[data-testid="stTextInputRootElement"]:focus-within,
     div[data-testid="stColumn"]:has(.custom-search-marker) div[data-baseweb="input"]:focus-within {
         border-color: #0f9a9b !important;
         box-shadow: 0 0 0 3px rgba(15, 154, 155, 0.18) !important;
     }
 
+    div[class*="st-key-input_busqueda_medico"] div[data-testid="stTextInputRootElement"] > div,
+    div[class*="st-key-input_busqueda_medico"] div[data-baseweb="input"] > div,
+    div[data-testid="stColumn"]:has(.custom-search-marker) div[data-testid="stTextInputRootElement"] > div,
     div[data-testid="stColumn"]:has(.custom-search-marker) div[data-baseweb="input"] > div {
         background-color: transparent !important;
         border: none !important;
@@ -804,6 +819,7 @@ def apply_styles():
     }
     
     /* Input interno con icono de lupa estilizado */
+    div[class*="st-key-input_busqueda_medico"] input,
     div[data-testid="stColumn"]:has(.custom-search-marker) input {
         height: 100% !important;
         min-height: 34px !important;
@@ -811,22 +827,23 @@ def apply_styles():
         box-sizing: border-box !important;
         margin: 0 !important;
         background-color: transparent !important;
+        background-image: url('data:image/svg+xml;utf8,<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="%230f9a9b" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="7"></circle><line x1="21" y1="21" x2="16" y2="16"></line></svg>') !important;
+        background-repeat: no-repeat !important;
+        background-position: 11px center !important;
+        background-size: 16px 16px !important;
         border: none !important;
         outline: none !important;
         box-shadow: none !important;
         border-radius: 14px !important;
         padding-left: 36px !important;
         padding-right: 12px !important;
-        background-image: url('data:image/svg+xml;utf8,<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="%230f9a9b" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="7"></circle><line x1="21" y1="21" x2="16" y2="16"></line></svg>') !important;
-        background-repeat: no-repeat !important;
-        background-position: 11px center !important;
-        background-size: 16px 16px !important;
         font-family: 'Outfit', sans-serif !important;
         font-size: 0.92rem !important;
         font-weight: 500 !important;
         color: #0f172a !important;
     }
 
+    div[class*="st-key-input_busqueda_medico"] input:focus,
     div[data-testid="stColumn"]:has(.custom-search-marker) input:focus {
         border: none !important;
         outline: none !important;
@@ -2291,6 +2308,7 @@ def apply_styles():
         margin: 0.05rem 0 0.15rem 0 !important;
         padding: 0 !important;
     }
+    div[data-testid="stPopoverBody"] div[data-testid="stTextInput"] div[data-testid="stTextInputRootElement"],
     div[data-testid="stPopoverBody"] div[data-testid="stTextInput"] div[data-baseweb="input"] {
         border: 1px solid #cbd5e1 !important;
         border-radius: 6px !important;
@@ -2301,6 +2319,7 @@ def apply_styles():
         transition: border-color 150ms ease, box-shadow 150ms ease, background-color 150ms ease !important;
     }
 
+    div[data-testid="stPopoverBody"] div[data-testid="stTextInput"] div[data-testid="stTextInputRootElement"]:focus-within,
     div[data-testid="stPopoverBody"] div[data-testid="stTextInput"] div[data-baseweb="input"]:focus-within {
         border-color: #1F5FD1 !important;
         box-shadow: 0 0 0 2px rgba(31, 95, 209, 0.18) !important;
@@ -2318,6 +2337,7 @@ def apply_styles():
     }
 
     /* Campo de contraseña en popover de inicio de sesión de Administrador */
+    div[class*="st-key-admin_pwd_popover"] div[data-testid="stTextInputRootElement"],
     div[class*="st-key-admin_pwd_popover"] div[data-baseweb="input"] {
         border: 1.5px solid #cbd5e1 !important;
         border-radius: 8px !important;
@@ -2329,10 +2349,12 @@ def apply_styles():
         box-shadow: none !important;
     }
 
+    div[class*="st-key-admin_pwd_popover"] div[data-testid="stTextInputRootElement"]:hover,
     div[class*="st-key-admin_pwd_popover"] div[data-baseweb="input"]:hover {
         border-color: #94a3b8 !important;
     }
 
+    div[class*="st-key-admin_pwd_popover"] div[data-testid="stTextInputRootElement"]:focus-within,
     div[class*="st-key-admin_pwd_popover"] div[data-baseweb="input"]:focus-within {
         border-color: #1F5FD1 !important;
         box-shadow: 0 0 0 3px rgba(31, 95, 209, 0.18) !important;

@@ -219,7 +219,7 @@ def _render_menu_excel(sat_date, nombres: list, prefijo: str, pop_key: str):
             disabled=ningun_marcado,
             on_click=_cb_aplicar
         )
-        st.markdown("</div>", unsafe_allow_html=True)
+        cols_card.markdown("</div>", unsafe_allow_html=True)
 
 
 def _render_encabezado_columna(sat_date, total: int, visibles: int, es_festivo: bool, prefijo: str, nombres: list):
@@ -832,10 +832,11 @@ def renderizar_cuadricula(df_shifts: pd.DataFrame, df_super: pd.DataFrame, searc
             edit_info = st.session_state.pop("modal_edicion_rapida")
             _show_edicion_rapida_dialog(edit_info)
 
-        # VISTA ADMINISTRADOR: Botones interactivos con diálogo de edición
-        st.markdown("<div class='columns-card-marker'></div>", unsafe_allow_html=True)
-        st.markdown("<div class='calendar-grid'>", unsafe_allow_html=True)
-        cols = st.columns(len(saturdays))
+        # VISTA ADMINISTRADOR: Botones interactivos con diálogo de edición (aislados en contenedor propio)
+        cols_card = st.container()
+        cols_card.markdown("<div class='columns-card-marker'></div>", unsafe_allow_html=True)
+        cols_card.markdown("<div class='calendar-grid'>", unsafe_allow_html=True)
+        cols = cols_card.columns(len(saturdays))
         def _esc_attr(v):
             return str(v or '').replace('&', '&amp;').replace('"', '&quot;').replace("'", '&#39;').replace('<', '&lt;').replace('>', '&gt;')
 
@@ -1068,7 +1069,7 @@ def renderizar_cuadricula(df_shifts: pd.DataFrame, df_super: pd.DataFrame, searc
                             except Exception as e:
                                 st.error(f"Error al duplicar: {e}")
                                 
-        st.markdown("</div>", unsafe_allow_html=True)
+        cols_card.markdown("</div>", unsafe_allow_html=True)
 
     else:
         # VISTA PÚBLICA: Cuadrícula limpia de solo lectura
@@ -1157,4 +1158,4 @@ def renderizar_cuadricula(df_shifts: pd.DataFrame, df_super: pd.DataFrame, searc
                     if pub_cards_html:
                         st.markdown("".join(pub_cards_html), unsafe_allow_html=True)
                         
-            st.markdown("</div>", unsafe_allow_html=True)
+            cols_card.markdown("</div>", unsafe_allow_html=True)
